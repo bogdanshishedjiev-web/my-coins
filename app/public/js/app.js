@@ -1,0 +1,83 @@
+import { Store } from './store.js';
+import { STARTERS } from './core.js';
+import { h, button, toast, redraw } from './ui.js';
+import { icon } from './icons.js';
+import { coinsPage } from './coins.js';
+import { recordsPage } from './records.js';
+import { reportsPage } from './reports.js';
+import { queriesPage } from './queries.js';
+import { openSettings } from './settings.js';
+import { Runner } from './query.js';
+import { AutoSync } from './autosync.js';
+import { lock } from './lock.js';
+import { demoData } from './demo.js';
+
+const PAGES = { coins: ['Coins', 'coins', coinsPage], records: ['Records', 'list', recordsPage], reports: ['Reports', 'bars', reportsPage], queries: ['Queries', 'ask', queriesPage] };
+
+const app = {
+  demo: new URLSearchParams(location.search).has('demo') || document.documentElement.dataset.mode === 'demo',
+  page: 'coins', view: {}, dragging: false, late: false,
+  settingsChanged() {},
+  openSettings: () => openSettings(app),
+  go(page) { app.page = page; app.draw(); scrollTo(0, 0); },
+  unlocked() { app.draw(); },
+  recentTags() {
+    const n = new Map();
+    for (const r of app.store.all('records')) for (const t of r.tags) n.set(t, r.date > (n.get(t) ?? '') ? r.date : n.get(t));
+    return [...n].sort((a, b) => b[1].localeCompare(a[1])).map(([t]) => t);
+  },
+  syncChip() {
+    if (app.demo) return h('span', { className: 'chip-note' }, 'Made-up data');
+    const s = app.sync.state();
+    if (s.kind === 'off') return null;
+    return h('button', { type: 'button', className: `cloud ${s.kind}`, onclick: () => (s.kind === 'ok' ? openSettings(app) : app.sync.tap()), 'aria-label': s.text, title: s.text }, icon('cloud', 22), { tap: 'Reconnect', wait: String(app.store.waiting || ''), bad: 'Problem', busy: '', ok: '' }[s.kind]);
+  },
+  draw() {
+    if (app.dragging) { app.late = true; return; } // a coin in the air must not lose its place
+    app.late = false;
+    const main = document.getElementById('page'), y = scrollY;
+    redraw(main, PAGES[app.page][2](app));
+    scrollTo(0, y);
+    for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-current', b.dataset.page === app.page ? 'page' : 'false');
+  },
+};
+
+async function start() {
+  app.store = await new Store(app.demo ? 'my-coins-demo' : 'my-coins').open();
+  const { store } = app;
+  if (!store.coins.length && !store.meta.started) {
+    if (app.demo) await store.write(demoData(), { dirty: false });
+    // Starting coins count as unsaved only if this device turns out to be the first one.
+    else await store.write(STARTERS.map((c) => ['coins', c]), { dirty: false });
+    await store.setMeta({ started: true });
+  }
+  app.runner = new Runner(store);
+  app.sync = new AutoSync(store, app.demo);
+  document.getElementById('tabs').append(...Object.entries(PAGES).map(([k, [label, pic]]) => h('button', { type: 'button', 'data-page': k, onclick: () => app.go(k) }, icon(pic), label)));
+
+  let queued = false;
+  const later = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; if (!(app.page === 'queries' && document.activeElement?.matches('#page textarea, #page input'))) app.draw(); }); };
+  store.addEventListener('change', later);
+  app.sync.addEventListener('state', () => { if (app.page === 'coins') later(); });
+  app.draw();
+
+  if (!app.demo) {
+    lock(app);
+    let left = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') left = Date.now();
+      else if (left && Date.now() - left > 60000) lock(app);
+    });
+    navigator.storage?.persist?.().catch(() => {});
+    if (!store.db) toast('This browser does not let the app store anything. Records will be lost when you close it.');
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  // A page left open overnight still shows the right "today".
+  let day = new Date().toDateString();
+  setInterval(() => { const d = new Date().toDateString(); if (d !== day) { day = d; later(); } }, 60000);
+}
+
+start().catch((e) => {
+  console.error(e);
+  document.getElementById('page').replaceChildren(h('div', { className: 'empty' }, h('p', {}, 'The app could not start. Your records are not changed.'), h('p', { className: 'hint' }, e.message), button('Try again', () => location.reload(), 'primary')));
+});

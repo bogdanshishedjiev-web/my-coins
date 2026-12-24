@@ -1,0 +1,282 @@
+// Uses the app like a person would, in a real browser with real touch events. Needs Playwright.
+// Run: npm run test:browser          Pictures: SHOTS=/some/folder npm run test:browser
+import { createRequire } from 'node:module';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import assert from 'node:assert/strict';
+import { server } from '../scripts/serve.js';
+import { FakeGoogle } from './fake-google.js';
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+const URL_ = `http://localhost:${server.address().port}/`, shots = process.env.SHOTS;
+const browser = await chromium.launch();
+const only = process.argv[2];
+let failed = 0;
+
+const jobs = [];
+const errorsNow = new AsyncLocalStorage();
+
+async function open({ query = '', phone = true, context, setup } = {}) {
+  context ??= await browser.newContext(phone ? { viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: 'en-GB' } : { viewport: { width: 1280, height: 800 }, locale: 'en-GB' });
+  const page = await context.newPage(), errors = errorsNow.getStore();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  if (setup) await setup(page);
+  await page.goto(URL_ + query);
+  await page.waitForSelector('.coin');
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  const at = async (sel) => { const b = await page.locator(sel).first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const finger = async (a, b, { hold = 0, steps = 8 } = {}) => {
+    await touch('touchStart', ...a);
+    if (hold) await page.waitForTimeout(hold);
+    for (let i = 1; i <= steps; i++) { await touch('touchMove', a[0] + ((b[0] - a[0]) * i) / steps, a[1] + ((b[1] - a[1]) * i) / steps); await page.waitForTimeout(12); }
+    await touch('touchEnd');
+    await page.waitForTimeout(120);
+  };
+  return { page, context, at, finger, touch, disc: (name) => at(`.coin[aria-label^="${name},"] .disc`), shot: async (n) => shots && page.screenshot({ path: `${shots}/${n}.png` }), keys: async (s) => { for (const c of s) await page.click(`.entry .keys button[aria-label="${c === ',' ? 'Decimal comma' : c}"]`); }, tab: (n) => page.click(`#tabs [data-page=${n}]`), text: (s) => page.locator(s).first().innerText() };
+}
+function test(name, job) { if (!only || name.includes(only)) jobs.push([name, job]); }
+async function run([name, job]) {
+  const errors = [];
+  try { await errorsNow.run(errors, () => job(errors)); assert.deepEqual(errors, []); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n    ', [e.message, e.stack.match(/browser\.js:\d+/g)?.at(-1), ...errors].join('\n').split('\n').slice(0, 14).join('\n     ')); }
+}
+
+test('drag by touch, amount, limit ring, edit, swipe, undo', async () => {
+  const a = await open();
+  await a.finger(await a.disc('Bank card'), await a.disc('Food'));
+  assert.match(await a.text('.entry h2'), /New record/);
+  await a.keys('24,50');
+  assert.match(await a.text('.amount'), /24\.50|24,50/);
+  await a.page.click('.entry .actions .primary');
+  await a.page.waitForSelector('.entry', { state: 'detached' });
+  assert.match(await a.text('.coin[aria-label^="Food,"] b'), /€24\.50/);
+  assert.match(await a.text('.coin[aria-label^="Bank card,"] b'), /−€24\.50/);
+  // Income can't go onto an expense.
+  await a.finger(await a.disc('Salary'), await a.disc('Food'));
+  assert.match(await a.text('.toast'), /onto an account first/);
+  await a.finger(await a.disc('Salary'), await a.disc('Cash'));
+  await a.keys('100'); await a.page.click('.entry .actions .primary');
+  await a.tab('records');
+  assert.equal(await a.page.locator('.swipe').count(), 2);
+  await a.page.locator('.row', { hasText: 'Food' }).tap();
+  await a.keys('30'); await a.page.click('.entry .actions .primary');
+  await a.page.waitForSelector('.row:has-text("€30.00")');
+  const r = await a.at('.row:has-text("Food")');
+  await a.finger(r, [r[0] - 130, r[1]]);
+  await a.page.waitForTimeout(250);
+  await a.page.mouse.click(350, r[1]);
+  await a.page.waitForFunction(() => document.querySelectorAll('.swipe').length === 1);
+  await a.page.click('.toast button');
+  await a.page.waitForFunction(() => document.querySelectorAll('.swipe').length === 2);
+  await a.page.reload(); await a.page.waitForSelector('.coin');
+  assert.match(await a.text('.coin[aria-label^="Food,"] b'), /€30/);
+  await a.context.close();
+});
+
+test('hold and move changes the order, a swipe over expenses scrolls', async () => {
+  const a = await open();
+  await a.finger(await a.disc('Food'), await a.disc('Home'), { hold: 600 });
+  const names = await a.page.locator('.coin.expense .name').allInnerTexts();
+  assert.deepEqual(names.slice(0, 3), ['Transport', 'Home', 'Food']);
+  assert.equal(await a.page.locator('dialog').count(), 0);
+  const s = await a.disc('Shopping');
+  await a.finger(s, [s[0], s[1] - 250], { steps: 20 });
+  assert.ok(await a.page.evaluate(() => scrollY) > 50, 'page scrolled');
+  assert.equal(await a.page.locator('.ghost, dialog').count(), 0);
+  await a.context.close();
+});
+
+test('coins: new, limit, rename, no lost limit, delete or hide', async () => {
+  const a = await open();
+  await a.page.click('.tray[data-kind=expense] .add');
+  await a.page.fill('#coin-name', '<b>Pets</b>'); await a.page.fill('#coin-limit', '50');
+  await a.page.click('.panel .primary');
+  await a.page.waitForSelector('.coin[aria-label^="<b>Pets</b>"]');
+  await a.finger(await a.disc('Cash'), await a.disc('<b>Pets</b>'));
+  await a.keys('60'); await a.page.click('.entry .actions .primary');
+  await a.page.locator('.coin[aria-label^="<b>Pets</b>"]').tap();
+  assert.match(await a.text('.coin-head small'), /€10\.00 over the limit/);
+  await a.page.click('.panel .actions button:has-text("Edit")');
+  assert.equal(await a.page.inputValue('#coin-limit'), '50');
+  await a.page.fill('#coin-name', 'Pets');
+  await a.page.click('dialog:last-of-type .primary');
+  await a.page.waitForFunction(() => document.querySelector('.panel h2')?.textContent === 'Pets');
+  await a.page.click('.panel .actions button:has-text("Edit")');
+  await a.page.click('.danger:has-text("Hide")');
+  await a.page.waitForFunction(() => !document.querySelector('.coin[aria-label^="Pets"]'));
+  await a.page.click('[aria-label=Settings]');
+  assert.match(await a.page.locator('.pick').innerText(), /Pets/);
+  await a.context.close();
+});
+
+test('plans: a future day waits, adding moves it on', async () => {
+  const a = await open({ query: '?demo' });
+  await a.shot('coins');
+  assert.match(await a.page.locator('.notice').first().innerText(), /1 planned/);
+  await a.tab('records'); await a.shot('records');
+  assert.equal(await a.page.locator('.plan').count(), 2);
+  await a.page.click('.plan:has-text("Music") .primary');
+  await a.page.waitForFunction(() => document.querySelectorAll('.plan').length === 1);
+  await a.page.fill('input[type=search]', 'music');
+  await a.page.waitForFunction(() => document.querySelectorAll('.swipe').length === 1);
+  await a.context.close();
+});
+
+test('reports, filters, SQL and saved queries', async () => {
+  const a = await open({ query: '?demo' });
+  await a.page.locator('.coin[aria-label^="Food"]').tap(); await a.page.waitForTimeout(250); await a.shot('coin'); await a.page.click('.panel header button');
+  await a.finger(await a.disc('Bank card'), await a.disc('Food')); await a.page.waitForTimeout(250); await a.keys('24,50'); await a.shot('amount'); await a.page.click('.entry header button');
+  await a.tab('reports'); await a.shot('reports');
+  assert.equal(await a.page.locator('.chart button').count(), 12);
+  for (const u of ['Week', 'Year', 'Any dates', 'Month']) await a.page.click(`.chip:text-is("${u}")`);
+  await a.page.click('.link:has-text("Table")');
+  assert.equal(await a.page.locator('tbody tr').count(), 12);
+  await a.page.click('.chip:text-is("By tag")');
+  assert.match(await a.page.locator('.share').first().innerText(), /#|No tag/);
+  await a.tab('queries');
+  await a.page.waitForSelector('tbody tr'); await a.shot('queries');
+  assert.match(await a.page.locator('tbody').innerText(), /Food\s+€/);
+  await a.page.click('.chip:text-is("SQL")');
+  const ask = async (sql) => { await a.page.fill('#sql', sql); await a.page.click('.actions .primary'); await a.page.waitForTimeout(400); return a.page.locator('[aria-live=polite]').last().innerText(); };
+  assert.match(await ask("SELECT month, SUM(amount) FROM records WHERE type = 'Expense' AND category IN ('Food','Shopping') AND amount > 20 GROUP BY month"), /12 rows[\s\S]*€/);
+  assert.match(await ask('DELETE FROM records'), /readonly|read.?only/i);
+  assert.match(await ask('SELEC 1'), /syntax/);
+  assert.match(await ask("SELECT COUNT(*) FROM records"), /1 row/);
+  await a.page.click('button:text-is("Save query")'); await a.page.fill('#query-name', 'My count'); await a.page.click('.panel .primary');
+  await a.page.click('.chip:text-is("Saved")');
+  assert.equal(await a.page.locator('.saved').count(), 3);
+  await a.page.click('.saved button:has-text("Food by month")');
+  await a.page.waitForSelector('tbody tr');
+  assert.equal(await a.page.locator('tbody tr').count(), 12);
+  await a.context.close();
+});
+
+test('a question that never ends is stopped', async () => {
+  const a = await open({ query: '?demo' });
+  await a.tab('queries'); await a.page.click('.chip:text-is("SQL")');
+  await a.page.fill('#sql', 'WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x) SELECT MAX(n) FROM x'); await a.page.click('.actions .primary');
+  await a.page.waitForSelector('text=stopped', { timeout: 14000 });
+  await a.page.fill('#sql', 'SELECT 41+1 AS answer'); await a.page.click('.actions .primary');
+  await a.page.waitForSelector('td:text-is("42")');
+  await a.context.close();
+});
+
+test('import with preview, undo, backup and restore', async () => {
+  const a = await open();
+  const settings = () => a.page.click('[aria-label=Settings]');
+  await settings(); await a.page.click('button:has-text("Import a file")');
+  const csv = 'Date,Type,Account,Category,Amount,Currency\n01/12/2026,Income,Cash,Salary,1000,EUR\n02/12/2026,Expense,Cash,Rent,"19,56",BGN\n31/02/2026,Expense,Cash,Rent,5,EUR\n03/12/2026,Expense,Dollars,Food,10,USD\n';
+  await a.page.setInputFiles('#import-file', { name: 'fake.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await a.page.waitForSelector('text=2 new records');
+  await a.page.fill('input[placeholder^="For example"]', '0,9'); await a.page.keyboard.press('Tab');
+  await a.page.waitForSelector('text=3 new records'); await a.shot('import');
+  await a.page.click('button:text-is("Import 3")');
+  await a.page.waitForSelector('text=3 records imported');
+  const file = async (label) => { const [d] = await Promise.all([a.page.waitForEvent('download'), a.page.click(`button:has-text("${label}")`)]); const s = await d.createReadStream(); let t = ''; for await (const c of s) t += c; return t; };
+  const backup = await file('Save a full backup');
+  assert.equal(JSON.parse(backup).records.length, 3);
+  assert.match(await file('Download records as a table'), /2026-12-02,Expense,Cash,Rent,10,EUR/);
+  await a.page.click('.panel header button');
+  assert.match(await a.text('.coin[aria-label^="Cash,"] b'), /€990/);
+  await a.tab('records');
+  await a.page.locator('.row:has-text("Rent")').tap(); await a.page.click('.entry .danger');
+  await a.page.waitForFunction(() => document.querySelectorAll('.swipe').length === 2);
+  await a.tab('coins'); await settings();
+  await a.page.setInputFiles('#restore-file', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
+  await a.page.click('button:text-is("Restore")');
+  await a.page.waitForSelector('text=1 things put back');
+  await a.context.close();
+});
+
+test('PIN locks, a wrong one does not open', async () => {
+  const a = await open();
+  await a.page.click('[aria-label=Settings]'); await a.page.click('button:has-text("Set a PIN")');
+  await a.page.fill('#pin-a', '4821'); await a.page.fill('#pin-b', '4821'); await a.page.click('dialog:last-of-type .primary');
+  await a.page.waitForSelector('text=Remove PIN');
+  await a.page.reload(); await a.page.waitForSelector('.lock'); await a.shot('lock');
+  const type = async (p) => { for (const c of p) await a.page.click(`.lock [aria-label="${c}"]`); await a.page.click('.lock [aria-label=Open]'); };
+  await type('1111'); await a.page.waitForSelector('text=Wrong PIN');
+  await a.page.keyboard.press('Escape'); await a.page.keyboard.press('Escape');
+  await a.page.waitForTimeout(200);
+  assert.equal(await a.page.locator('.lock[open]').count(), 1);
+  await type('4821'); await a.page.waitForSelector('.lock', { state: 'detached' });
+  await a.context.close();
+});
+
+test('two devices share one Sheet, with sign-in, offline and expiry', async (errors) => {
+  const g = new FakeGoogle(), rows = async (n) => { for (let i = 0; i < 80 && g.tab('Records').rows.length !== n; i++) await new Promise((ok) => setTimeout(ok, 100)); assert.equal(g.tab('Records').rows.length, n); };
+  let expired = false;
+  const setup = async (page) => {
+    await page.route('**/config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: "export const GOOGLE_CLIENT_ID = 'test';" }));
+    await page.route('https://accounts.google.com/**', (r) => r.fulfill({ contentType: 'text/javascript', body: "window.google={accounts:{oauth2:{initTokenClient:(o)=>({requestAccessToken(){setTimeout(()=>o.callback({access_token:'t',expires_in:'3599',scope:o.scope}),20)}}),hasGrantedAllScopes:()=>true}}};" }));
+    await page.route(/googleapis\.com/, async (r) => {
+      const q = r.request();
+      if (expired) return r.fulfill({ status: 401, json: { error: { message: 'expired' } }, headers: { 'access-control-allow-origin': '*' } });
+      try { await r.fulfill({ json: await g.request(q.url(), q.postDataJSON(), q.method()), headers: { 'access-control-allow-origin': '*' } }); } catch (e) { errors.push(`fake google: ${e.message}`); await r.fulfill({ status: 400, json: { error: { message: e.message } }, headers: { 'access-control-allow-origin': '*' } }); }
+    });
+  };
+  // The offline copy of the app would skip the replaced config, so it is left out here.
+  const context = () => browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true, serviceWorkers: 'block', locale: 'en-GB' });
+  const a = await open({ setup, context: await context() });
+  await a.page.click('[aria-label=Settings]'); await a.page.click('button:has-text("Connect to Google")');
+  await a.page.waitForSelector('text=Everything is in your Sheet'); await a.page.click('.panel header button');
+  await a.finger(await a.disc('Bank card'), await a.disc('Food')); await a.keys('12'); await a.page.click('.entry .actions .primary');
+  await a.page.waitForSelector('.cloud.ok', { timeout: 8000 });
+  await rows(2);
+  const b = await open({ setup, context: await context() });
+  await b.page.click('[aria-label=Settings]'); await b.page.click('button:has-text("Connect to Google")');
+  await b.page.waitForSelector('text=Everything is in your Sheet'); await b.page.click('.panel header button');
+  assert.match(await b.text('.coin[aria-label^="Food,"] b'), /€12/);
+  assert.equal(g.files.size, 1);
+  await a.context.setOffline(true);
+  await a.finger(await a.disc('Bank card'), await a.disc('Food')); await a.keys('3'); await a.page.click('.entry .actions .primary');
+  await a.page.waitForSelector('.cloud.wait:has-text("1")');
+  await a.context.setOffline(false);
+  await a.page.waitForSelector('.cloud.ok', { timeout: 8000 });
+  await rows(3);
+  expired = true;
+  await a.finger(await a.disc('Bank card'), await a.disc('Food')); await a.keys('4'); await a.page.click('.entry .actions .primary');
+  await a.page.waitForSelector('.cloud.tap', { timeout: 8000 });
+  errors.length = 0; // the browser notes the refused request
+  expired = false;
+  await a.page.click('.cloud.tap');
+  await a.page.waitForSelector('.cloud.ok', { timeout: 8000 });
+  await rows(4);
+  await a.context.close(); await b.context.close();
+});
+
+test('opens without internet once visited', async () => {
+  const a = await open();
+  await a.page.evaluate(() => navigator.serviceWorker.ready);
+  await a.page.reload(); await a.page.waitForSelector('.coin');
+  await a.context.setOffline(true);
+  await a.page.reload(); await a.page.waitForSelector('.coin');
+  await a.tab('queries'); await a.page.waitForSelector('text=rows');
+  await a.context.close();
+});
+
+test('computer size, mouse and keyboard', async () => {
+  const a = await open({ query: '?demo', phone: false });
+  await a.shot('desktop');
+  const [x, y] = await a.disc('Cash'), [u, v] = await a.disc('Food');
+  await a.page.mouse.move(x, y); await a.page.mouse.down(); await a.page.mouse.move(u, v, { steps: 6 }); await a.shot('desktop-drag'); await a.page.mouse.up();
+  await a.page.keyboard.type('7.25'); await a.page.keyboard.press('Enter');
+  await a.page.waitForSelector('text=€7.25 saved');
+  await a.context.close();
+});
+
+test('nothing is wider than a small phone', async () => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, locale: 'en-GB' });
+  const a = await open({ query: '?demo', context });
+  for (const t of ['coins', 'records', 'reports', 'queries']) { await a.tab(t); await a.page.waitForTimeout(200); assert.ok(await a.page.evaluate(() => document.documentElement.scrollWidth) <= 320, t); }
+  await context.close();
+});
+
+// Three at a time: each has its own browser window and storage.
+await Promise.all([0, 1, 2].map(async () => { while (jobs.length) await run(jobs.shift()); }));
+await browser.close();
+server.close();
+console.log(failed ? `${failed} failed` : 'All passed');
+process.exit(failed ? 1 : 0);

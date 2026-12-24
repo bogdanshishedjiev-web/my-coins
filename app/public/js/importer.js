@@ -1,0 +1,73 @@
+// The import screen: choose a file, check how it is read, then save.
+import { h, button, panel, field, select, toast, attempt } from './ui.js';
+import { decode, parseCsv, findHeader, guessColumns, guessDecimal, guessMonthFirst, guessType, readRows, FIELDS } from './csv.js';
+import { TYPES, money, flow, dayName, cleanSettings } from './core.js';
+
+export function openImport(app) {
+  const { store } = app;
+  let s = null, out = null;
+
+  async function choose(file) {
+    if (!file) return;
+    await attempt(async () => {
+      const all = parseCsv(decode(await file.arrayBuffer()));
+      if (all.length < 2) throw new Error('This file has no rows to import.');
+      const head = findHeader(all), rows = all.slice(head + 1);
+      s = { name: file.name, header: all[head], rows, map: guessColumns(all[head]), types: {}, noType: '', fileCurrency: store.settings.currency };
+      guess();
+    });
+    p.draw();
+  }
+  const column = (k) => (s.map[k] < 0 ? [] : s.rows.map((r) => r[s.map[k]] ?? ''));
+  function guess() {
+    s.decimal = guessDecimal(column('amount'));
+    s.monthFirst = guessMonthFirst(column('date'));
+    // Only words from the start of real rows matter; a second table below the list has other columns.
+    s.types = Object.fromEntries([...new Set(column('type'))].slice(0, 30).map((w) => [w, s.types[w] || guessType(w)]));
+    if (s.map.type < 0 && !s.noType) s.noType = column('amount').some((v) => /^\s*[-−(]/.test(v)) ? 'sign' : 'Expense';
+  }
+
+  async function save() {
+    const n = out.records.length;
+    if (await attempt(() => store.write([...out.coins.map((c) => ['coins', c]), ...out.records.map((r) => ['records', r])]))) {
+      const ids = [...out.coins.map((c) => ['coins', c.id, null]), ...out.records.map((r) => ['records', r.id, null])];
+      p.close();
+      toast(`${n} ${n === 1 ? 'record' : 'records'} imported.`, ['Undo', () => attempt(() => store.write(ids))]);
+    }
+  }
+
+  const p = panel('Import a file', () => {
+    const file = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv', id: 'import-file', onchange: () => choose(file.files[0]) });
+    if (!s) return [h('p', {}, 'Choose a CSV file from Keep Coins, CoinKeeper or your bank. You see everything before it is saved.'), file];
+    out = readRows(s.rows, s, store.coins, store.all('records'), store.settings);
+    const by = new Map([...store.coins, ...out.coins].map((c) => [c.id, c]));
+    const cols = [['-1', 'Not in the file'], ...s.header.map((x, i) => [String(i), x || `Column ${i + 1}`])];
+    const redraw = (fn) => (v) => { fn(v); p.draw(); };
+    const reasons = Map.groupBy ? Map.groupBy(out.skipped, (x) => x.why) : out.skipped.reduce((m, x) => m.set(x.why, [...(m.get(x.why) ?? []), x]), new Map());
+    const sums = {};
+    for (const r of out.records) { const a = by.get(r.from), t = flow(a, by.get(r.to)), k = `${t} ${a.currency}`; sums[k] = [(sums[k]?.[0] ?? 0) + 1, (sums[k]?.[1] ?? 0) + r.amount, t, a.currency]; }
+    return [
+      h('p', { className: 'hint' }, s.name),
+      h('section', { className: 'card' }, h('h3', {}, 'Columns'), FIELDS.map(([k, label]) => h('label', { className: 'line' }, h('span', {}, label), select(cols, String(s.map[k]), redraw((v) => { s.map[k] = +v; guess(); }))))),
+      h('section', { className: 'card' }, h('h3', {}, 'How to read it'),
+        s.map.type < 0 ? h('label', { className: 'line' }, h('span', {}, 'Amounts are'), select([['Expense', 'All spending'], ['Income', 'All income'], ['sign', 'Minus is spending, the rest is income']], s.noType, redraw((v) => { s.noType = v; })))
+          : Object.keys(s.types).map((w) => h('label', { className: 'line' }, h('span', {}, `"${w || 'empty'}" means`), select([['', 'Choose…'], ...TYPES.slice(0, 3).map((t) => [t, t]), ['skip', 'Leave out']], s.types[w], redraw((v) => { s.types[w] = v; })))),
+        h('label', { className: 'line' }, h('span', {}, 'Dates'), select([['', 'Day first, 24/12/2026'], ['1', 'Month first, 12/24/2026']], s.monthFirst ? '1' : '', redraw((v) => { s.monthFirst = !!v; }))),
+        h('label', { className: 'line' }, h('span', {}, 'Decimals'), select([['.', 'Point, 1,250.50'], [',', 'Comma, 1.250,50']], s.decimal, redraw((v) => { s.decimal = v; }))),
+        h('label', { className: 'line' }, h('span', {}, 'Currency if none is given'), select([...new Set([store.settings.currency, 'EUR', 'BGN', 'USD', 'GBP'])].map((c) => [c, c]), s.fileCurrency, redraw((v) => { s.fileCurrency = v; }))),
+        out.rates.map((c) => field(`1 ${c} in ${store.settings.currency}`, h('input', { inputMode: 'decimal', placeholder: 'For example 0,92', onchange: async (e) => {
+          const v = Number(e.target.value.replace(',', '.'));
+          if (!(v > 0)) return toast('Type a number above zero.');
+          await attempt(() => store.put('settings', cleanSettings({ ...store.settings, rates: { ...store.settings.rates, [c]: v } })));
+          p.draw();
+        } })))),
+      h('section', { className: 'card' }, h('h3', {}, `${out.records.length} new ${out.records.length === 1 ? 'record' : 'records'}`),
+        Object.values(sums).map(([n, sum, t, c]) => h('p', { className: 'line' }, h('span', {}, `${t}: ${n}`), h('b', {}, money(sum, c)))),
+        out.duplicates ? h('p', { className: 'hint' }, `${out.duplicates} are already in the app and are left out.`) : null,
+        out.coins.length ? h('p', { className: 'hint' }, `New coins: ${out.coins.map((c) => c.name).join(', ')}`) : null,
+        out.records.slice(0, 6).map((r) => h('p', { className: 'sample' }, `${dayName(r.date)} · ${by.get(r.from).name} → ${by.get(r.to).name} · ${money(r.amount, by.get(r.from).currency)}`))),
+      out.skipped.length ? h('details', { className: 'card' }, h('summary', {}, `${out.skipped.length} ${out.skipped.length === 1 ? 'row' : 'rows'} can not be used`), [...reasons].map(([why, list]) => [h('p', {}, h('b', {}, `${list.length} × ${why}`)), list.slice(0, 5).map((x) => h('p', { className: 'sample' }, x.text))])) : null,
+      h('div', { className: 'actions' }, button('Other file', () => { s = null; p.draw(); }), button(`Import ${out.records.length}`, save, 'primary', { disabled: !out.records.length })),
+    ];
+  });
+}
