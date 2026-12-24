@@ -2,6 +2,9 @@
 name: Publish app
 on:
   workflow_dispatch:
+  push:
+    branches: [claude/project-thread-jt9irs]
+    paths: ['app/public/**', '.github/workflows/publish.yml']
 permissions:
   contents: read
   pages: write
