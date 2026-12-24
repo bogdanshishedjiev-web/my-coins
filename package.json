@@ -1,0 +1,1 @@
+{"name":"my-coins","private":true,"scripts":{"test":"node tests/import.test.js"},"devDependencies":{"jsdom":"*"}}

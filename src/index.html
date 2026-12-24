@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Coins</title>
+<meta name="claude:search" content="A simple expense tracker similar to Keep Coins. Add expenses and income, see monthly totals by category, and download the records as CSV.">
+<style>
+:root{--bg:#f5f6f4;--card:#fff;--ink:#18201c;--mut:#66706b;--line:#dde2de;--acc:#12795a;--bad:#b4412f}
+@media (prefers-color-scheme:dark){:root{--bg:#121614;--card:#1c221f;--ink:#e9efeb;--mut:#98a49e;--line:#303934;--acc:#45c294;--bad:#ee8371}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:16px}
+section,form{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;box-sizing:border-box}
+button{cursor:pointer}h2{font-size:14px;color:var(--mut);margin:0 0 8px}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}nav button[aria-selected=true]{background:var(--acc);color:var(--card);font-weight:700}
+.big{font-size:30px;font-weight:700;text-align:center;margin:8px 0 2px}.sub{text-align:center;color:var(--mut);font-size:14px}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}form>*,.map select{min-width:0;width:100%}.wide{grid-column:1/-1}.pri{background:var(--acc);color:var(--card);border:0;font-weight:700}
+.bar{height:6px;background:var(--acc);border-radius:4px;margin:4px 0 10px}.over{background:var(--bad)}.bad{color:var(--bad)}
+.it{padding:8px 0;border-top:1px solid var(--line)}small{color:var(--mut);display:block}.it button{padding:4px 10px}
+#chart{display:flex;gap:4px;height:140px;align-items:flex-end}#chart>div{flex:1;display:flex;gap:1px;align-items:flex-end;height:100%;position:relative}#chart i{flex:1;background:var(--acc)}#chart i+i{background:var(--bad)}
+.ax{display:flex;gap:4px}.ax span{flex:1;text-align:center;font-size:11px;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:right;padding:4px;border-top:1px solid var(--line)}td:first-child,th:first-child{text-align:left}
+.map label{display:flex;gap:8px;align-items:center;margin-bottom:6px}.map span{width:90px;flex:none}[hidden]{display:none!important}
+</style></head><body><main>
+<nav id="nav"><button data-t="home" aria-selected="true">Home</button><button data-t="lists">Lists</button><button data-t="year">Year</button><button data-t="imp">Import</button></nav>
+<div id="msg" class="sub" role="status">Loading…</div>
+<div id="home">
+<section><div class="row"><button id="prev" aria-label="Previous month">‹</button><strong id="month"></strong><button id="next" aria-label="Next month">›</button></div><div class="big" id="bal">€0.00</div><div class="sub" id="io"></div></section>
+<section id="starter" hidden><p>Your lists are empty. Add some starter sources, accounts and categories, or import your data.</p><button id="seed" class="pri">Add starter lists</button></section>
+<form id="f"><select id="type" aria-label="Type" class="wide"><option>Expense</option><option>Income</option><option>Transfer</option></select>
+<label><small id="lf">From account</small><select id="from" required style="width:100%"></select></label><label><small id="lt">To category</small><select id="to" required style="width:100%"></select></label>
+<input id="amt" inputmode="decimal" placeholder="Amount €" aria-label="Amount" required><input id="date" type="date" aria-label="Date" required>
+<input id="note" class="wide" placeholder="Note (optional)" maxlength="100"><button class="pri wide" id="add" disabled>Add</button></form>
+<section><h2>Category limits this month</h2><div id="cats"></div></section>
+<section><h2>Records</h2><div id="list"></div></section></div>
+<div id="lists" hidden>
+<form id="nf"><select id="kind" aria-label="Kind" class="wide"><option value="source">Source (income)</option><option value="account">Account</option><option value="category">Category (expense)</option></select>
+<input id="name" placeholder="Name" aria-label="Name" maxlength="40" required><input id="val" inputmode="decimal" aria-label="Value" hidden>
+<button class="pri wide" id="save" disabled>Save</button><small class="wide">To change a limit or starting balance, save the same name again.</small></form>
+<section><h2>Sources</h2><div id="Ssource"></div></section><section><h2>Accounts</h2><div id="Saccount"></div></section><section><h2>Categories</h2><div id="Scategory"></div></section></div>
+<div id="year" hidden>
+<section><div class="row"><button id="yp" aria-label="Previous year">‹</button><strong id="yl"></strong><button id="yn" aria-label="Next year">›</button></div><div class="sub" id="ys"></div></section>
+<section><h2>Income (green) and spending (red)</h2><div id="chart"></div><div class="ax" id="ax"></div></section>
+<section><h2>Monthly report</h2><table id="tm"></table></section>
+<section><h2>Spending by category</h2><div id="yc"></div></section>
+<section><h2>Income by source</h2><div id="ys2"></div></section>
+<button id="csv" class="wide" style="width:100%" hidden>Download all records (CSV)</button></div>
+<div id="imp" hidden><section><h2>Import from Keep Coins</h2><p>Export your data from Keep Coins as a CSV file, then choose it here. You will see a preview before anything is saved.</p><input type="file" id="file" accept=".csv,.txt,text/csv" style="max-width:100%"></section>
+<section id="mapbox" hidden><h2>Check the columns</h2><div class="map" id="map"></div>
+<label><input type="checkbox" id="bgn"> Amounts are in BGN (convert to €)</label><br><label><input type="checkbox" id="mdy"> Dates are month/day/year</label>
+<div id="preview"></div><button id="go" class="pri" style="width:100%">Import</button></section></div>
+</main><script>
+const $=i=>document.getElementById(i),pad=n=>String(n).padStart(2,"0");
+const eur=c=>(c<0?"-":"")+"€"+(Math.abs(c)/100).toFixed(2);
+const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const now=new Date();let view=new Date(now.getFullYear(),now.getMonth(),1),year=now.getFullYear();
+let singles=[],chunks=[],items=[],col,icol,ccol,dl,ready={},shown=50;
+const say=t=>{$("msg").textContent=t};
+const cents=s=>{let t=String(s).replace(/[^\d,.\-]/g,"");const d=Math.max(t.lastIndexOf(","),t.lastIndexOf("."));
+ if(d>=0&&t.length-d<=3)t=t.slice(0,d).replace(/[,.]/g,"")+"."+t.slice(d+1);else t=t.replace(/[,.]/g,"");return Math.round(parseFloat(t)*100)};
+function norm(r){if(r.from!==undefined)return r;return r.type==="Income"?{...r,from:r.cat,to:"Cash"}:{...r,from:"Cash",to:r.cat}}
+const all=()=>[...singles,...chunks.flatMap(c=>c.rows.map((r,i)=>({...r,chunk:c.id,i})))].map(norm);
+const roles={Expense:["account","category"],Income:["source","account"],Transfer:["account","account"]};
+function names(kind){const s=new Set(items.filter(i=>i.kind===kind).map(i=>i.name));
+ for(const r of all()){const[a,b]=roles[r.type];if(a===kind)s.add(r.from);if(b===kind)s.add(r.to)}return[...s].sort((a,b)=>a.localeCompare(b))}
+const item=(k,n)=>items.find(i=>i.kind===k&&i.name===n)||{};
+function fill(){const[a,b]=roles[$("type").value];$("lf").textContent="From "+a;$("lt").textContent="To "+b;
+ for(const[id,k]of[["from",a],["to",b]]){const s=$(id),old=s.value,n=names(k);s.replaceChildren(...n.map(x=>el("option",x)));if(n.includes(old))s.value=old}}
+function twoStep(fn){const x=el("button","✕");x.setAttribute("aria-label","Delete");let armed=false;x.onclick=async()=>{if(!armed){armed=true;x.textContent="Delete?";return}try{await fn()}catch(e){say("Could not delete. Try again.")}};return x}
+function line(a,b){const r=el("div",null,"row");r.append(el("span",a),el("span",b));return r}
+function bar(p,over){const b=el("div",null,"bar"+(over?" over":""));b.style.width=Math.min(100,p)+"%";return b}
+function sum(rows,key){const o=new Map();for(const r of rows)o.set(r[key],(o.get(r[key])||0)+r.cents);return[...o].sort((a,b)=>b[1]-a[1])}
+function ranked(id,rows,key){const s=sum(rows,key),t=s.reduce((a,x)=>a+x[1],0);$(id).replaceChildren(...s.flatMap(([n,v])=>[line(n,eur(v)),bar(v/t*100)]));if(!s.length)$(id).textContent="Nothing yet."}
+const totals=rows=>rows.reduce((o,r)=>{if(r.type!=="Transfer")o[r.type]+=r.cents;return o},{Income:0,Expense:0});
+function render(){const A=all(),key=view.getFullYear()+"-"+pad(view.getMonth()+1);
+ $("month").textContent=view.toLocaleDateString("en-GB",{month:"long",year:"numeric"});
+ const m=A.filter(r=>r.date.startsWith(key)).sort((a,b)=>b.date.localeCompare(a.date)),t=totals(m);
+ $("bal").textContent=eur(t.Income-t.Expense);$("io").textContent=`Income ${eur(t.Income)} · Spent ${eur(t.Expense)}`;
+ $("cats").replaceChildren(...names("category").flatMap(n=>{const v=m.filter(r=>r.type==="Expense"&&r.to===n).reduce((a,r)=>a+r.cents,0),lim=item("category",n).limit;
+  if(!v&&!lim)return[];if(!lim)return[line(n,eur(v))];const over=v>lim,h=line(n,`${eur(v)} of ${eur(lim)}`),o=[h,bar(v/lim*100,over)];
+  if(over)o.push(el("small","Over limit by "+eur(v-lim),"bad"));else if(v>=lim*.8)o.push(el("small","Close to limit: "+eur(lim-v)+" left"));return o}));
+ if(!$("cats").children.length)$("cats").textContent="No spending or limits yet. Set limits in Lists.";
+ $("list").replaceChildren(...m.slice(0,shown).map(r=>{const d=el("div",null,"row it"),l=el("div",`${r.from} → ${r.to}`);l.append(el("small",r.date+(r.note?" · "+r.note:"")));
+  const g=el("div",null,"row");g.append(el("span",(r.type==="Income"?"+":r.type==="Expense"?"-":"")+eur(r.cents)),twoStep(()=>remove(r)));d.append(l,g);return d}));
+ if(!m.length)$("list").textContent="No records this month.";
+ if(m.length>shown){const b=el("button","Show more");b.onclick=()=>{shown+=100;render()};$("list").append(b)}
+ for(const k of["source","account","category"]){$("S"+k).replaceChildren(...names(k).map(n=>{const i=item(k,n),d=el("div",null,"row it"),l=el("div",n);
+  if(k==="account"){let b=i.start||0;for(const r of A){if(r.type!=="Income"&&r.from===n)b-=r.cents;if(r.type!=="Expense"&&r.to===n)b+=r.cents}l.append(el("small","Balance "+eur(b)))}
+  if(k==="category")l.append(el("small",i.limit?"Monthly limit "+eur(i.limit):"No limit"));
+  d.append(l);if(i.id)d.append(twoStep(()=>icol.doc(i.id).delete()));return d}))}
+ $("starter").hidden=!(ready.a&&ready.b&&ready.c&&!items.length&&!A.length);
+ $("yl").textContent=year;const Y=A.filter(r=>r.date.startsWith(year+"-")),yt=totals(Y);
+ $("ys").textContent=`Income ${eur(yt.Income)} · Spent ${eur(yt.Expense)} · Saved ${eur(yt.Income-yt.Expense)}`;
+ const M=Array.from({length:12},(_,i)=>totals(Y.filter(r=>+r.date.slice(5,7)===i+1))),max=Math.max(1,...M.flatMap(x=>[x.Income,x.Expense]));
+ const mn=i=>new Date(2000,i,1).toLocaleDateString("en-GB",{month:"short"});
+ $("chart").replaceChildren(...M.map((x,i)=>{const d=el("div");d.title=`${mn(i)}: ${eur(x.Income)} / ${eur(x.Expense)}`;for(const v of[x.Income,x.Expense]){const b=el("i");b.style.height=v/max*100+"%";d.append(b)}return d}));
+ $("ax").replaceChildren(...M.map((_,i)=>el("span",mn(i)[0])));
+ const tr=(c,h)=>{const r=el("tr");r.append(...c.map(x=>el(h?"th":"td",x)));return r};
+ $("tm").replaceChildren(tr(["Month","Income","Spent","Saved"],true),...M.map((x,i)=>tr([mn(i),eur(x.Income),eur(x.Expense),eur(x.Income-x.Expense)])));
+ ranked("yc",Y.filter(r=>r.type==="Expense"),"to");ranked("ys2",Y.filter(r=>r.type==="Income"),"from")}
+const refresh=()=>{fill();render()};
+async function remove(r){if(r.chunk===undefined)return col.doc(r.id).delete();const c=chunks.find(c=>c.id===r.chunk),rows=c.rows.filter((_,i)=>i!==r.i);return rows.length?ccol.doc(c.id).set({rows}):ccol.doc(c.id).delete()}
+$("nav").onclick=e=>{const t=e.target.dataset.t;if(!t)return;for(const b of $("nav").children){b.setAttribute("aria-selected",b.dataset.t===t);$(b.dataset.t).hidden=b.dataset.t!==t}};
+$("type").onchange=fill;$("date").value=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+const move=d=>{view=new Date(view.getFullYear(),view.getMonth()+d,1);shown=50;render()};$("prev").onclick=()=>move(-1);$("next").onclick=()=>move(1);
+$("yp").onclick=()=>{year--;render()};$("yn").onclick=()=>{year++;render()};
+$("kind").onchange=()=>{const k=$("kind").value;$("val").hidden=k==="source";$("val").value="";$("val").placeholder=k==="account"?"Start balance €":"Monthly limit €"};$("kind").onchange();
+$("f").onsubmit=async e=>{e.preventDefault();const c=cents($("amt").value),type=$("type").value;
+ if(!(c>0))return say("Enter an amount above 0.");if(type==="Transfer"&&$("from").value===$("to").value)return say("Choose two different accounts.");
+ const r={type,cents:c,from:$("from").value,to:$("to").value,date:$("date").value,note:$("note").value.trim()};$("add").disabled=true;
+ try{await col.doc(uid()).set(r);$("amt").value=$("note").value="";view=new Date(+r.date.slice(0,4),+r.date.slice(5,7)-1,1);say("Saved.");render()}catch(x){say("Could not save. Try again.")}$("add").disabled=false};
+$("nf").onsubmit=async e=>{e.preventDefault();const kind=$("kind").value,name=$("name").value.trim(),v=cents($("val").value);if(!name)return;
+ const d={kind,name};if(kind==="category"&&v>0)d.limit=v;if(kind==="account"&&v)d.start=v;
+ try{await icol.doc(item(kind,name).id||uid()).set(d);$("name").value=$("val").value="";say("Saved.")}catch(x){say("Could not save. Try again.")}};
+$("seed").onclick=async()=>{$("starter").hidden=true;const s={source:["Salary","Other income"],account:["Cash","Bank card"],category:["Food","Transport","Home","Bills","Health","Shopping","Fun","Hobby"]};
+ try{for(const k in s)for(const n of s[k])await icol.doc(k+"-"+n.replace(/\W/g,"")).set({kind:k,name:n})}catch(e){say("Could not save. Try again.")}};
+function parse(t){const first=t.split(/\r?\n/)[0],d=["\t",";",","].sort((a,b)=>first.split(b).length-first.split(a).length)[0],rows=[[]];let v="",q=false;
+ for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c==='"'){if(t[i+1]==='"'){v+='"';i++}else q=false}else v+=c}else if(c==='"'&&!v)q=true;else if(c===d){rows.at(-1).push(v);v=""}else if(c==="\n"){rows.at(-1).push(v);v="";rows.push([])}else if(c!=="\r")v+=c}
+ rows.at(-1).push(v);return rows.filter(r=>r.some(x=>x.trim()))}
+const F=[["date","Date",/date|дата/i],["type","Type",/^type|^тип/i],["from","From",/^from|^от|source|account/i],["to","To",/^to$|^to\b|^към|category/i],["amount","Amount",/^amount$|amount|sum|сума/i],["cur","Currency",/^currency$|валута/i],["note","Note",/note|comment|бележ/i]];
+let csv=[];
+function day(s){let m=s.match(/(\d{4})-(\d\d?)-(\d\d?)/),y,mo,d;if(m)[,y,mo,d]=m;else{m=s.match(/(\d\d?)[./-](\d\d?)[./-](\d{2,4})/);if(!m)return null;[,d,mo,y]=m;if($("mdy").checked)[d,mo]=[mo,d];if(y.length===2)y="20"+y}
+ return +mo>=1&&+mo<=12&&+d>=1&&+d<=31?`${y}-${pad(+mo)}-${pad(+d)}`:null}
+function mapped(){const ix=Object.fromEntries(F.map(f=>[f[0],+$("m_"+f[0]).value])),g=(r,k)=>ix[k]<0?"":(r[ix[k]]||"").trim();
+ return csv.slice(1).flatMap(r=>{const date=day(g(r,"date"));let c=cents(g(r,"amount"));if(!date||!c)return[];
+  const ty=g(r,"type"),type=/trans|прев/i.test(ty)?"Transfer":/inc|приход|доход/i.test(ty)?"Income":/exp|разход|расход/i.test(ty)?"Expense":ix.type<0&&c>0?"Income":"Expense";
+  c=Math.abs(c);const cur=g(r,"cur");if(/bgn|лв/i.test(cur)||(!cur&&$("bgn").checked))c=Math.round(c/1.95583);
+  return[{type,cents:c,date,from:g(r,"from").slice(0,40)||"Imported",to:g(r,"to").slice(0,40)||"Imported",note:g(r,"note").slice(0,100)}]})}
+function preview(){const r=mapped();$("preview").replaceChildren(el("p",`${r.length} records found. ${csv.length-1-r.length} rows skipped.`),...r.slice(0,4).map(x=>el("small",`${x.date} · ${x.type} · ${x.from} → ${x.to} · ${eur(x.cents)}`)));$("go").disabled=!r.length||!ready.c}
+$("file").onchange=async()=>{const f=$("file").files[0];if(!f)return;const b=new Uint8Array(await f.arrayBuffer());
+ const enc=b[0]===255&&b[1]===254?"utf-16le":b[0]===254&&b[1]===255?"utf-16be":"utf-8";csv=parse(new TextDecoder(enc).decode(b));
+ const h=csv.findIndex(r=>r.some(x=>/date|дата/i.test(x)));if(h>0)csv=csv.slice(h);if(!csv.length){say("The file is empty.");return}
+ $("map").replaceChildren(...F.map(([k,label,re])=>{const l=el("label"),s=el("select");s.id="m_"+k;s.append(new Option("(none)",-1),...csv[0].map((n,i)=>new Option(n||"Column "+(i+1),i)));s.value=csv[0].findIndex(n=>re.test(n.trim()));s.onchange=preview;l.append(el("span",label),s);return l}));
+ $("mapbox").hidden=false;preview()};
+$("bgn").onchange=$("mdy").onchange=preview;
+$("go").onclick=async()=>{const sig=r=>[r.type,r.cents,r.date,r.from,r.to,r.note].join("|"),have=new Map();for(const r of all())have.set(sig(r),(have.get(sig(r))||0)+1);
+ const rows=mapped().filter(r=>{const k=sig(r),n=have.get(k);if(n){have.set(k,n-1);return false}return true});$("go").disabled=true;
+ try{for(let i=0;i<rows.length;i+=200){say(`Importing ${i} of ${rows.length}…`);await ccol.doc(uid()).set({rows:rows.slice(i,i+200)})}say(`Imported ${rows.length} new records.`);$("mapbox").hidden=true;$("file").value=""}catch(e){say("Import stopped. Choose the file again to continue.")}};
+$("csv").onclick=()=>{const q=s=>'"'+String(s).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
+ dl.save({filename:"my-coins.csv",data:"Date,Type,From,To,Amount,Currency,Note\n"+all().map(r=>[r.date,r.type,r.from,r.to,(r.cents/100).toFixed(2),"EUR",r.note].map(q).join()).join("\n")}).catch(()=>{})};
+refresh();
+(async()=>{const c=window.claude,db=c&&await c.use("db"),user=c&&await c.use("user");
+ if(!db||!user)return say("Saving is not available. Sign in to Claude and reload.");
+ const id=await user.id(),base="data/users/"+id;col=db.collection(base);icol=db.collection(base+"/lists/items");ccol=db.collection(base+"/lists/imports");
+ const sub=(c,k,set)=>c.onSnapshot(s=>{set(s.docs.map(d=>({id:d.id,...d.data()})));if(!s.metadata.fromCache)ready[k]=true;if(ready.a&&ready.b&&ready.c){$("add").disabled=$("save").disabled=false;if($("msg").textContent==="Loading…")say("")}refresh()},()=>say("Could not load your data. Reload the page."));
+ sub(col,"a",v=>singles=v);sub(icol,"b",v=>items=v);sub(ccol,"c",v=>chunks=v);
+ dl=await c.use("downloads");if(dl)$("csv").hidden=false})();
+</script></body></html>
