@@ -2,6 +2,10 @@
 import { h, button, chips, toast, attempt, disc, iconButton, empty, panel } from './ui.js';
 import { TYPES, flow, money, dayName, planned, advance, today, EVERY, baseValue, within, period, periodName, shiftPeriod } from './core.js';
 import { openEntry } from './entry.js';
+import { openTags, tagList } from './tags.js';
+
+/** Tags and the note, on lines of their own so they can be read. */
+const extras = (r) => [r.tags.length ? h('span', { className: 'pills' }, r.tags.map((t) => h('i', {}, `#${t}`))) : null, r.note ? h('small', { className: 'note' }, r.note) : null];
 
 const SIGN = { Income: '+', Expense: '−' };
 
@@ -10,9 +14,9 @@ export function recordRow(app, r, { dated = false } = {}) {
   const main = type === 'Income' ? a : b, other = type === 'Income' ? b : a;
   const right = type === 'Expense' || type === 'Income' ? r[type === 'Income' ? 'toAmount' : 'amount'] : r.amount;
   const cur = (type === 'Income' ? b : a)?.currency;
-  const details = [type === 'Income' ? `to ${other?.name}` : `from ${other?.name}`, dated && dayName(r.date), ...r.tags.map((t) => `#${t}`), r.note].filter(Boolean).join(' · ');
+  const details = [type === 'Income' ? `to ${other?.name}` : `from ${other?.name}`, dated && dayName(r.date)].filter(Boolean).join(' · ');
   const row = h('button', { type: 'button', className: 'row', onclick: () => { if (!row.swiped) openEntry(app, { record: r }); } },
-    main ? disc({ ...main, limit: 0 }, { size: 38 }) : null, h('span', { className: 'what' }, h('b', {}, main?.name ?? '?'), h('small', {}, details)),
+    main ? disc({ ...main, limit: 0 }, { size: 38 }) : null, h('span', { className: 'what' }, h('b', {}, main?.name ?? '?'), h('small', {}, details), extras(r)),
     h('b', { className: `sum ${type === 'Income' ? 'in' : ''}` }, (SIGN[type] ?? '') + money(right, cur)));
   const wrap = h('div', { className: 'swipe' }, button('Delete', () => removeRecord(app, r), 'under', { tabIndex: -1, 'aria-hidden': 'true' }), row);
   swipe(row, { left: 88 });
@@ -64,7 +68,7 @@ function planRow(app, r, act) {
   const { store } = app, a = store.byId.get(r.from), b = store.byId.get(r.to), main = a?.kind === 'income' ? a : b;
   const late = r.next < today();
   const row = h('div', { className: 'row plan' },
-    h('button', { type: 'button', className: 'row-main', onclick: () => { if (!row.swiped) openEntry(app, { plan: r }); } }, main ? disc({ ...main, limit: 0 }, { size: 38 }) : null, h('span', { className: 'what' }, h('b', {}, main?.name ?? '?'), h('small', {}, `${late ? 'was due ' : ''}${dayName(r.next)} · ${EVERY[r.every].toLowerCase()}${r.until ? ` until ${dayName(r.until)}` : ''}${r.note ? ` · ${r.note}` : ''}`)), h('b', { className: 'sum' }, money(r.amount, a?.currency))),
+    h('button', { type: 'button', className: 'row-main', onclick: () => { if (!row.swiped) openEntry(app, { plan: r }); } }, main ? disc({ ...main, limit: 0 }, { size: 38 }) : null, h('span', { className: 'what' }, h('b', {}, main?.name ?? '?'), h('small', {}, `${late ? 'was due ' : ''}${dayName(r.next)} · ${EVERY[r.every].toLowerCase()}${r.until ? ` until ${dayName(r.until)}` : ''}`), extras(r)), h('b', { className: 'sum' }, money(r.amount, a?.currency))),
     act && h('span', { className: 'plan-acts' }, button('Skip', () => settle(app, r, false)), button('Add', () => settle(app, r, true), 'primary')));
   if (act) swipe(row, { right: () => settle(app, r, true) });
   return row;
@@ -90,13 +94,15 @@ export function matches(app, r, words) {
 }
 
 export function recordsPage(app) {
-  const { store } = app, s = (app.view.records ??= { text: '', type: 'All', shown: 60, month: null });
+  const { store } = app, s = (app.view.records ??= { text: '', type: 'All', shown: 60, month: null, tag: '' });
+  const tags = tagList(store).filter((t) => t.records).map((t) => t.name);
+  if (s.tag && !tags.includes(s.tag)) s.tag = '';
   const list = h('div');
   const search = h('input', { type: 'search', placeholder: 'Search name, tag, note or amount', value: s.text, 'aria-label': 'Search records', oninput: () => { s.text = search.value; s.shown = 60; fill(); } });
 
   function fill() {
     const words = s.text.toLowerCase().split(/\s+/).filter(Boolean);
-    let found = store.all('records').filter((r) => (s.type === 'All' || flow(store.byId.get(r.from), store.byId.get(r.to)) === s.type) && matches(app, r, words));
+    let found = store.all('records').filter((r) => (s.type === 'All' || flow(store.byId.get(r.from), store.byId.get(r.to)) === s.type) && (!s.tag || r.tags.includes(s.tag)) && matches(app, r, words));
     if (s.month) found = within(found, s.month);
     found.sort((a, b) => b.date.localeCompare(a.date) || (a.id < b.id ? 1 : -1));
     const S = store.settings, perDay = new Map();
@@ -119,9 +125,10 @@ export function recordsPage(app) {
   const plans = planned(store.all('repeats'));
   const step = (n) => () => { s.month = shiftPeriod('month', s.month, n, store.settings.monthStart); app.draw(); };
   return h('div', {},
-    h('div', { className: 'bar' }, h('h1', {}, 'Records'), iconButton('repeat', 'Planned and repeating', () => allPlans(app))),
+    h('div', { className: 'bar' }, h('h1', {}, 'Records'), iconButton('tag', 'Tags', () => openTags(app)), iconButton('repeat', 'Planned and repeating', () => allPlans(app))),
     search,
     chips([['All', 'All'], ...TYPES.map((t) => [t, t])], s.type, (v) => { s.type = v; app.draw(); }),
+    tags.length ? h('div', { className: 'tags' }, chips([['', 'Any tag'], ...[...new Set([s.tag, ...tags])].filter(Boolean).map((t) => [t, `#${t}`])], s.tag, (v) => { s.tag = v; s.shown = 60; app.draw(); })) : null,
     h('div', { className: 'nav' }, s.month && iconButton('left', 'Earlier', step(-1)), h('b', {}, s.month ? periodName('month', s.month) : 'All dates'), s.month && iconButton('right', 'Later', step(1)), button(s.month ? 'All dates' : 'By month', () => { s.month = s.month ? null : period('month', today(), store.settings.monthStart); app.draw(); }, 'link')),
     plans.length ? h('section', { className: 'plans' }, h('h2', { className: 'day' }, h('span', {}, 'Planned')), plans.map((r) => planRow(app, r, true)), h('p', { className: 'hint' }, 'Swipe right or tap Add when it has happened.')) : null,
     list);

@@ -1,7 +1,7 @@
 // Keeps the app itself on the device, so it opens without internet. Never touches records or Google.
 // The two lines below are written by scripts/stamp.js.
-const VERSION = '02ec50099f1e';
-const FILES = ["./","config.js","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","js/app.js","js/autosync.js","js/coins.js","js/core.js","js/csv.js","js/demo.js","js/entry.js","js/google.js","js/icons.js","js/importer.js","js/lock.js","js/queries.js","js/query-worker.js","js/query.js","js/records.js","js/reports.js","js/settings.js","js/sheet.js","js/store.js","js/ui.js","manifest.webmanifest","privacy.html","style.css","vendor/sql-wasm.js","vendor/sql-wasm.wasm","vendor/sql.js-LICENSE.txt"];
+const VERSION = 'c96944f30e19';
+const FILES = ["./","config.js","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","js/app.js","js/autosync.js","js/coins.js","js/core.js","js/csv.js","js/demo.js","js/entry.js","js/google.js","js/icons.js","js/importer.js","js/lock.js","js/queries.js","js/query-worker.js","js/query.js","js/records.js","js/reports.js","js/settings.js","js/sheet.js","js/store.js","js/tags.js","js/ui.js","manifest.webmanifest","privacy.html","style.css","vendor/sql-wasm.js","vendor/sql-wasm.wasm","vendor/sql.js-LICENSE.txt"];
 
 const CACHE = `my-coins-${VERSION}`;
 addEventListener('install', (e) => {

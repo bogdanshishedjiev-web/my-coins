@@ -267,6 +267,51 @@ test('computer size, mouse and keyboard', async () => {
   await a.context.close();
 });
 
+test('tags and notes: add, find, rename, delete', async () => {
+  const a = await open();
+  const spend = async (coin, amount) => { await a.finger(await a.disc('Bank card'), await a.disc(coin)); await a.keys(amount); };
+  await spend('Food', '10');
+  await a.page.fill('[aria-label="New tag"]', 'holiday');
+  await a.page.click('[aria-label="Add this tag"]');
+  await a.page.waitForSelector('.entry .chip[aria-pressed=true]:text-is("#holiday")');
+  await a.page.fill('[aria-label="New tag"]', 'kids'); // left in the box: one tap on Done still keeps it
+  await a.page.fill('[aria-label="Note"]', 'Lunch by the sea, with a long note that needs more than one line');
+  await a.shot('entry-tags');
+  await a.page.tap('.entry .actions .primary');
+  await a.page.waitForSelector('.entry', { state: 'detached' });
+  await spend('Fun', '7');
+  await a.page.fill('[aria-label="New tag"]', 'hol');
+  await a.page.tap('.entry .chip:text-is("#holiday")');
+  await a.page.tap('.entry .actions .primary');
+  await a.page.waitForSelector('.entry', { state: 'detached' });
+  await a.tab('records');
+  assert.deepEqual(await a.page.locator('.row', { hasText: 'Food' }).locator('.pills i').allInnerTexts(), ['#holiday', '#kids']);
+  assert.match(await a.text('.row .note'), /Lunch by the sea/);
+  await a.shot('records-tags');
+  await a.page.tap('.tags .chip:text-is("#kids")');
+  assert.equal(await a.page.locator('.swipe').count(), 1);
+  await a.page.tap('.tags .chip:text-is("Any tag")');
+  await a.page.click('[aria-label="Tags"]');
+  assert.match(await a.text('.tag-row'), /#holiday\s+2 records\s+€17/);
+  await a.shot('tags');
+  await a.page.tap('.tag-row:has-text("#kids")');
+  await a.page.fill('#tag-name', 'Holiday');
+  await a.page.tap('.small .primary');
+  await a.page.click('.small .primary:text-is("Join")');
+  await a.page.waitForFunction(() => document.querySelectorAll('.tag-row').length === 1);
+  await a.page.click('.toast button');
+  await a.page.waitForFunction(() => document.querySelectorAll('.tag-row').length === 2);
+  await a.page.tap('.tag-row:has-text("#holiday")');
+  await a.page.tap('text="Show its records"');
+  await a.page.waitForFunction(() => !document.querySelector('dialog[open]') && document.querySelectorAll('.swipe').length === 2);
+  await a.page.reload(); await a.page.waitForSelector('.coin');
+  await a.page.click('[aria-label="Settings"]'); await a.page.click('.stack button:text-is("Tags")');
+  await a.page.tap('.tag-row:has-text("#kids")');
+  await a.page.tap('.small .danger'); await a.page.click('.small .danger:text-is("Delete") >> nth=-1');
+  await a.page.waitForFunction(() => document.querySelectorAll('.tag-row').length === 1);
+  await a.context.close();
+});
+
 test('nothing is wider than a small phone', async () => {
   const context = await browser.newContext({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, locale: 'en-GB' });
   const a = await open({ query: '?demo', context });

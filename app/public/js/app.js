@@ -21,11 +21,6 @@ const app = {
   openSettings: () => openSettings(app),
   go(page) { app.page = page; app.draw(); scrollTo(0, 0); },
   unlocked() { app.draw(); },
-  recentTags() {
-    const n = new Map();
-    for (const r of app.store.all('records')) for (const t of r.tags) n.set(t, r.date > (n.get(t) ?? '') ? r.date : n.get(t));
-    return [...n].sort((a, b) => b[1].localeCompare(a[1])).map(([t]) => t);
-  },
   syncChip() {
     if (app.demo) return h('span', { className: 'chip-note' }, 'Made-up data');
     const s = app.sync.state();

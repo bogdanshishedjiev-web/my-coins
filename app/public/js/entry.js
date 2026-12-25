@@ -1,7 +1,8 @@
 // The amount screen: opens when a coin is let go over another one, and for editing a record.
 import { h, button, panel, field, select, toast, attempt, disc, chips } from './ui.js';
 import { icon } from './icons.js';
-import { flow, money, typedCents, today, addDays, dayName, convert, balances, turnover, within, period, uid, cleanTags, EVERY, advance, isDate, toDate, cleanSettings } from './core.js';
+import { suggestTags, readTags } from './tags.js';
+import { flow, money, typedCents, today, addDays, dayName, convert, balances, turnover, within, period, uid, EVERY, advance, isDate, toDate, cleanSettings } from './core.js';
 
 const plain = (cents) => (cents / 100).toFixed(cents % 100 ? 2 : 0);
 
@@ -11,7 +12,7 @@ export function openEntry(app, { from, to, record, plan }) {
   const s = {
     from: old?.from ?? from, to: old?.to ?? to,
     amount: old ? plain(old.amount) : '', toAmount: old ? plain(old.toAmount) : '', toTouched: !!old,
-    date: plan ? plan.next : old?.date ?? today(), other: false, tags: new Set(old?.tags), note: old?.note ?? '',
+    date: plan ? plan.next : old?.date ?? today(), other: false, tags: new Set(old?.tags), note: old?.note ?? '', tagText: '',
     every: plan?.every ?? '', until: plan?.until ?? '', active: 'amount', fresh: !!old,
   };
   const coin = (id) => store.byId.get(id);
@@ -51,6 +52,7 @@ export function openEntry(app, { from, to, record, plan }) {
   }
 
   async function save() {
+    takeTags(); // a tag still in the box counts too
     const a = coin(s.from), b = coin(s.to);
     if (!flow(a, b)) return toast(a && b ? `Money can't go from ${a.name} to ${b.name}.` : 'Choose both coins.');
     const amount = typedCents(s.amount), toAmount = a.currency === b.currency ? amount : typedCents(s.toAmount);
@@ -95,9 +97,17 @@ export function openEntry(app, { from, to, record, plan }) {
     }
   }
 
-  function newTag(input) {
-    for (const t of cleanTags(input.value)) s.tags.add(t);
-    p.draw();
+  const allTags = suggestTags(store);
+  function takeTags() {
+    for (const t of readTags(s.tagText, [...s.tags, ...allTags])) s.tags.add(t);
+    s.tagText = '';
+  }
+
+  /** The chosen tags, then the likely ones, or the ones that match what is being typed. */
+  function tagChips(main) {
+    const typed = s.tagText.trim().toLowerCase();
+    const list = [...new Set([...s.tags, ...suggestTags(store, main)])].filter((t) => s.tags.has(t) || t.toLowerCase().includes(typed)).slice(0, Math.max(12, s.tags.size));
+    return list.map((t) => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(s.tags.has(t)), onclick: () => { s.tags.has(t) ? s.tags.delete(t) : s.tags.add(t); s.tagText = ''; p.draw(); } }, `#${t}`));
   }
 
   const title = plan ? 'Edit plan' : record ? 'Edit record' : 'New record';
@@ -108,8 +118,12 @@ export function openEntry(app, { from, to, record, plan }) {
     const amount = (key, c) => h('button', { type: 'button', className: 'amount', 'aria-pressed': String(!two || s.active === key), onclick: () => { s.active = key; s.fresh = !!s[key]; p.draw(); } },
       c?.currency && c.currency !== 'EUR' ? h('small', {}, c.currency) : '€', h('span', {}, s[key] || '0'));
     const days = [addDays(today(), -2), addDays(today(), -1), today()];
-    const known = [...new Set([...s.tags, ...app.recentTags()])].slice(0, 12);
-    const tagInput = h('input', { placeholder: '+ tag', className: 'tag-new', maxLength: 40, 'aria-label': 'New tag', enterKeyHint: 'done', onchange: () => newTag(tagInput) });
+    const main = a?.kind === 'income' ? a.id : b?.id, tags = h('div', { className: 'chips tags' }, tagChips(main));
+    const add = button('Add', () => { takeTags(); p.draw(); }, 'link', { hidden: !s.tagText, 'aria-label': 'Add this tag' });
+    // Typing only changes the row of chips, so the keyboard stays open.
+    const tagInput = h('input', { placeholder: 'Add a tag', value: s.tagText, maxLength: 80, 'aria-label': 'New tag', autocapitalize: 'off', enterKeyHint: 'done',
+      oninput: () => { s.tagText = tagInput.value; add.hidden = !s.tagText.trim(); tags.replaceChildren(...tagChips(main)); },
+      onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); takeTags(); p.draw(); } } });
     const dateInput = h('input', { type: 'date', value: s.date, 'aria-label': 'Date', onchange: () => { if (isDate(dateInput.value)) { s.date = dateInput.value; p.draw(); } } });
     const showDate = s.other || !days.includes(s.date);
     const repeatOptions = [['', 'Does not repeat'], ...Object.entries(EVERY).filter(([k]) => k !== 'once')];
@@ -119,8 +133,9 @@ export function openEntry(app, { from, to, record, plan }) {
       h('p', { className: 'hint' }, hint(a, b)),
       chips([[days[0], toDate(days[0]).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })], [days[1], 'Yesterday'], [days[2], 'Today'], ['other', 'Other']], showDate ? 'other' : s.date, (v) => { s.other = v === 'other'; if (!s.other) s.date = v; p.draw(); }),
       showDate && dateInput,
-      h('div', { className: 'chips tags' }, known.map((t) => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(s.tags.has(t)), onclick: () => { s.tags.has(t) ? s.tags.delete(t) : s.tags.add(t); p.draw(); } }, `#${t}`)), tagInput),
-      h('input', { placeholder: 'Note (optional)', value: s.note, maxLength: 300, 'aria-label': 'Note', oninput: (e) => { s.note = e.target.value; } }),
+      tags.childElementCount ? tags : null,
+      h('div', { className: 'extra' }, icon('tag', 20), tagInput, add),
+      h('div', { className: 'extra' }, icon('note', 20), h('input', { placeholder: 'Add a note', value: s.note, maxLength: 300, 'aria-label': 'Note', oninput: (e) => { s.note = e.target.value; } })),
       !record && h('div', { className: 'two' }, select(repeatOptions, s.every === 'once' ? '' : s.every, (v) => { s.every = v; p.draw(); }, { 'aria-label': 'Repeat' }),
         s.every && s.every !== 'once' && field('Last day (optional)', h('input', { type: 'date', value: s.until, min: s.date, onchange: (e) => { s.until = e.target.value; } }))),
       h('div', { className: 'keys' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'].map((k) => h('button', { type: 'button', onclick: () => press(k), 'aria-label': k === 'back' ? 'Delete last digit' : k === '.' ? 'Decimal comma' : k }, k === 'back' ? icon('back') : k === '.' ? ',' : k))),

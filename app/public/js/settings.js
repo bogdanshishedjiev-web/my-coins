@@ -5,6 +5,7 @@ import { toCsv } from './csv.js';
 import { openImport } from './importer.js';
 import { choosePin } from './lock.js';
 import { editCoin } from './coins.js';
+import { openTags } from './tags.js';
 import { canConnect } from './google.js';
 
 export function openSettings(app) {
@@ -32,7 +33,7 @@ export function openSettings(app) {
           save({ rates: { ...S.rates, [c]: v } });
         } })))),
       h('section', { className: 'card' }, h('h3', {}, 'Your data'),
-        h('div', { className: 'stack' }, button('Import a file', () => openImport(app)), button('Save a full backup', () => { download(`my-coins-backup-${today()}.json`, JSON.stringify(store.backup(), null, 1), 'application/json'); }), restoreButton(), button('Download records as a table', () => download(`my-coins-records-${today()}.csv`, recordsCsv(store), 'text/csv'))),
+        h('div', { className: 'stack' }, button('Tags', () => openTags(app)), button('Import a file', () => openImport(app)), button('Save a full backup', () => { download(`my-coins-backup-${today()}.json`, JSON.stringify(store.backup(), null, 1), 'application/json'); }), restoreButton(), button('Download records as a table', () => download(`my-coins-records-${today()}.csv`, recordsCsv(store), 'text/csv'))),
         h('p', { className: 'hint' }, 'The full backup holds everything: records, coins, limits, starting balances, plans and queries.')),
       hidden.length ? h('section', { className: 'card' }, h('h3', {}, 'Hidden coins'), h('div', { className: 'pick' }, hidden.map((c) => h('button', { type: 'button', onclick: () => editCoin(app, c) }, disc(c, { size: 44 }), c.name)))) : null,
       app.demo ? null : h('section', { className: 'card' }, h('h3', {}, 'PIN on this device'), m.pin

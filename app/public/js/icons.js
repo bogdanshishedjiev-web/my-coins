@@ -36,6 +36,7 @@ const P = {
   paw: '<circle cx="6.500" cy="11" r="1.500"/><circle cx="10" cy="7" r="1.500"/><circle cx="14" cy="7" r="1.500"/><circle cx="17.500" cy="11" r="1.500"/><path d="M12 12c-3 0-5 3-4.500 5.500S11 19 12 19s4 1 4.500-1.500S15 12 12 12z"/>',
 };
 const TOOLS = {
+  tag: '<path d="M4 4h7l9 9-7 7-9-9zM8 8h.010"/>', note: '<path d="M5 4h14v11l-5 5H5zM14 20v-5h5M8 9h8M8 13h4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/>',
   left: '<path d="M14 6l-6 6 6 6"/>', right: '<path d="M10 6l6 6-6 6"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', back: '<path d="M9 7h11v10H9l-5-5zM12 10l4 4M16 10l-4 4"/>',
   repeat: '<path d="M4 11a7 7 0 0 1 12-4l3 3M19 5v5h-5M20 13a7 7 0 0 1-12 4l-3-3M5 19v-5h5"/>', coins: '<circle cx="9" cy="9" r="5"/><path d="M15.500 10.500a5 5 0 1 1-5 5"/>',
