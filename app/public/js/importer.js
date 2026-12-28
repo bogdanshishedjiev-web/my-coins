@@ -1,19 +1,22 @@
 // The import screen: choose a file, check how it is read, then save.
 import { h, button, panel, field, select, toast, attempt } from './ui.js';
 import { decode, parseCsv, findHeader, guessColumns, guessDecimal, guessMonthFirst, guessType, readRows, FIELDS } from './csv.js';
-import { TYPES, money, flow, dayName, cleanSettings } from './core.js';
+import { splitCoinKeeper, readCoinKeeper } from './coinkeeper.js';
+import { TYPES, money, flow, dayName, cleanSettings, totalBalance, balances } from './core.js';
 
 export function openImport(app) {
   const { store } = app;
   let s = null, out = null;
 
-  async function choose(file) {
-    if (!file) return;
+  async function choose(picked) {
+    if (!picked) return;
     await attempt(async () => {
-      const all = parseCsv(decode(await file.arrayBuffer()));
+      const all = parseCsv(decode(await picked.arrayBuffer()));
       if (all.length < 2) throw new Error('This file has no rows to import.');
+      const file = splitCoinKeeper(all);
+      if (file) { s = { name: picked.name, file, join: {}, count: {} }; return; }
       const head = findHeader(all), rows = all.slice(head + 1);
-      s = { name: file.name, header: all[head], rows, map: guessColumns(all[head]), types: {}, noType: '', fileCurrency: store.settings.currency };
+      s = { name: picked.name, header: all[head], rows, map: guessColumns(all[head]), types: {}, noType: '', fileCurrency: store.settings.currency };
       guess();
     });
     p.draw();
@@ -28,17 +31,47 @@ export function openImport(app) {
   }
 
   async function save() {
-    const n = out.records.length;
-    if (await attempt(() => store.write([...out.coins.map((c) => ['coins', c]), ...out.records.map((r) => ['records', r])]))) {
-      const ids = [...out.coins.map((c) => ['coins', c.id, null]), ...out.records.map((r) => ['records', r.id, null])];
+    const n = out.records.length, aside = out.aside ?? [];
+    const changes = [...out.coins.map((c) => ['coins', c]), ...aside.map((c) => ['coins', c]), ...out.records.map((r) => ['records', r])];
+    const back = [...out.coins.map((c) => ['coins', c.id, null]), ...aside.map((c) => ['coins', store.get('coins', c.id)]), ...out.records.map((r) => ['records', r.id, null])];
+    if (out.settings) { changes.push(['settings', out.settings]); back.push(['settings', store.settings]); }
+    if (await attempt(() => store.write(changes))) {
       p.close();
-      toast(`${n} ${n === 1 ? 'record' : 'records'} imported.`, ['Undo', () => attempt(() => store.write(ids))]);
+      toast(`${n} ${n === 1 ? 'record' : 'records'} imported.`, ['Undo', () => attempt(() => store.write(back))]);
     }
+  }
+
+  /** The preview of a full CoinKeeper file. Nothing needs choosing; the choices are there for those who want them. */
+  function coinKeeper() {
+    out = readCoinKeeper(s.file, s, store.coins, store.all('records'), store.settings);
+    const coins = [...store.coins.filter((c) => !out.aside.some((x) => x.id === c.id)), ...out.aside, ...out.coins], by = new Map(coins.map((c) => [c.id, c]));
+    const total = totalBalance(coins, [...store.all('records'), ...out.records], out.settings), own = store.all('records').length - out.duplicates;
+    const types = {};
+    for (const r of out.records) { const t = flow(by.get(r.from), by.get(r.to)); types[t] = (types[t] ?? 0) + 1; }
+    const dates = out.records.map((r) => r.date).sort(), shown = out.coins.filter((c) => c.kind === 'account' && !c.hidden), old = out.coins.filter((c) => c.hidden), left = balances(shown, out.records);
+    return [
+      h('p', { className: 'hint' }, `${s.name}, a full CoinKeeper file`),
+      h('section', { className: 'card' }, h('h3', {}, `${out.records.length} new ${out.records.length === 1 ? 'record' : 'records'}`),
+        dates.length ? h('p', { className: 'line' }, h('span', {}, 'From'), h('b', {}, `${dayName(dates[0])} to ${dayName(dates.at(-1))}`)) : null,
+        Object.entries(types).map(([t, n]) => h('p', { className: 'line' }, h('span', {}, t), h('b', {}, String(n)))),
+        h('p', { className: 'line' }, h('span', {}, 'Balance after the import'), h('b', {}, money(total.sum, store.settings.currency))),
+        out.duplicates ? h('p', { className: 'hint' }, `${out.duplicates} are already in the app and are left out.`) : null,
+        own > 0 ? h('p', { className: 'hint' }, `${own} ${own === 1 ? 'record' : 'records'} you added yourself ${own === 1 ? 'stays' : 'stay'}.`) : null,
+        h('p', { className: 'hint' }, out.checked.same === out.checked.of ? `Checked: the totals of all ${out.checked.of} categories and income sources match CoinKeeper's own.` : `Take care: ${out.checked.of - out.checked.same} of ${out.checked.of} totals differ from CoinKeeper's own.`)),
+      shown.length ? h('section', { className: 'card' }, h('h3', {}, 'Accounts'), h('p', { className: 'hint' }, 'A tick counts the account in the total balance.'),
+        shown.map((c) => h('label', { className: 'line' }, h('span', { className: 'check' }, h('input', { type: 'checkbox', checked: c.inTotal, onchange: (e) => { s.count[c.name] = e.target.checked; p.draw(); } }), c.name), h('b', {}, money(left.get(c.id), c.currency))))) : null,
+      out.lonely.length ? h('details', { className: 'card' }, h('summary', {}, `${out.lonely.length} old categories have no euro twin`), h('p', { className: 'hint' }, 'Join one to a category you use now, or leave it on its own.'),
+        out.lonely.map((x) => h('label', { className: 'line' }, h('span', {}, x.name), select([['', 'On its own'], ...x.options.map((o) => [o, o])], s.join[x.key] ?? '', (v) => { s.join[x.key] = v; p.draw(); })))) : null,
+      old.length ? h('p', { className: 'hint' }, `Not used any more, so kept out of sight under Settings, Hidden coins: ${old.map((c) => c.name).join(', ')}`) : null,
+      out.skipped.length ? h('details', { className: 'card' }, h('summary', {}, `${out.skipped.length} ${out.skipped.length === 1 ? 'row' : 'rows'} can not be used`), out.skipped.slice(0, 20).map((x) => h('p', { className: 'sample' }, `${x.why}: ${x.text}`))) : null,
+      h('div', { className: 'actions' }, button('Other file', () => { s = null; p.draw(); }), button(`Import ${out.records.length}`, save, 'primary', { disabled: !out.records.length })),
+    ];
   }
 
   const p = panel('Import a file', () => {
     const file = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv', id: 'import-file', onchange: () => choose(file.files[0]) });
     if (!s) return [h('p', {}, 'Choose a CSV file from Keep Coins, CoinKeeper or your bank. You see everything before it is saved.'), file];
+    if (s.file) return coinKeeper();
     out = readRows(s.rows, s, store.coins, store.all('records'), store.settings);
     const by = new Map([...store.coins, ...out.coins].map((c) => [c.id, c]));
     const cols = [['-1', 'Not in the file'], ...s.header.map((x, i) => [String(i), x || `Column ${i + 1}`])];

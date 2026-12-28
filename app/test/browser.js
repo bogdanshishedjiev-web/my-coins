@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import { server } from '../scripts/serve.js';
 import { FakeGoogle } from './fake-google.js';
+import { FILE } from './coinkeeper-sample.js';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -187,6 +188,29 @@ test('import with preview, undo, backup and restore', async () => {
   await a.page.setInputFiles('#restore-file', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
   await a.page.click('button:text-is("Restore")');
   await a.page.waitForSelector('text=1 things put back');
+  await a.context.close();
+});
+
+test('a full CoinKeeper file: preview, choices, undo', async () => {
+  const a = await open();
+  await a.page.click('[aria-label=Settings]'); await a.page.click('button:has-text("Import a file")');
+  await a.page.setInputFiles('#import-file', { name: 'fake.csv', mimeType: 'text/csv', buffer: Buffer.from(FILE) });
+  await a.page.waitForSelector('text=7 new records');
+  await a.page.waitForSelector("text=match CoinKeeper's own");
+  const purse = a.page.locator('label.line:has-text("Purse") input');
+  await purse.uncheck(); await purse.check();
+  await a.page.click('summary:has-text("no euro twin")'); await a.shot('coinkeeper');
+  await a.page.click('button:text-is("Import 7")');
+  await a.page.waitForSelector('text=7 records imported');
+  await a.page.click('.toast button'); await a.page.click('.panel header button');
+  await a.page.waitForSelector('.coin[aria-label^="Cash,"]');
+  assert.equal(await a.page.locator('.coin[aria-label^="Purse"]').count(), 0);
+  await a.page.click('[aria-label=Settings]'); await a.page.click('button:has-text("Import a file")');
+  await a.page.setInputFiles('#import-file', { name: 'fake.csv', mimeType: 'text/csv', buffer: Buffer.from(FILE) });
+  await a.page.click('button:text-is("Import 7")'); await a.page.waitForSelector('text=7 records imported');
+  await a.page.click('.panel header button');
+  assert.match(await a.text('.coin[aria-label^="Purse,"] b'), /€1,450/);
+  assert.equal(await a.page.locator('.coin[aria-label^="Cash,"]').count(), 0);
   await a.context.close();
 });
 
