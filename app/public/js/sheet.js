@@ -103,6 +103,8 @@ const cell = (v) => {
   return v === '' ? {} : { userEnteredValue: { stringValue: String(v) } };
 };
 
+const PART = 1500; // changes in one packet, about 1 MB
+
 export class SheetSync {
   constructor(store, request = googleRequest) {
     this.store = store;
@@ -237,39 +239,46 @@ export class SheetSync {
     // 3. Send what changed here.
     const push = [...store.entries.values()].filter((e) => e.dirty);
     const now = { coins: store.byId };
-    const requests = [], sent = [];
-    for (const tab of tabs) {
-      const fresh = [];
-      for (const e of push.filter((p) => p.table === tab.table)) {
-        const row = where.get(e.key);
-        if (row === null) continue; // the row can't be read, so it is not overwritten
+    const jobs = [];
+    for (const tab of tabs) for (const e of push) {
+      if (e.table !== tab.table) continue;
+      const row = where.get(e.key);
+      if (row === null) continue; // the row can't be read, so it is not overwritten
+      jobs.push({ tab, e, row });
+    }
+    // Google asks for small packets, so many changes go in parts. Each part is marked as saved once Google
+    // has it, so a broken line in the middle never sends or loses anything twice. Coins go before records.
+    for (let i = 0; i < jobs.length; i += PART) {
+      const part = jobs.slice(i, i + PART), requests = [], fresh = new Map();
+      for (const { tab, e, row } of part) {
         if (e.deleted) {
           if (row !== undefined) requests.push(...this.cells(tab, row, tab.cols.map(() => '')));
         } else if (row !== undefined) requests.push(...this.cells(tab, row, tab.write(e.data, now)));
-        else fresh.push(e);
-        sent.push(e);
+        else if (fresh.has(tab)) fresh.get(tab).push(e);
+        else fresh.set(tab, [e]);
       }
-      if (fresh.length) {
+      for (const [tab, list] of fresh) {
         const width = Math.max(...tab.at) + 1;
-        requests.push({ appendCells: { sheetId: tab.sheetId, fields: 'userEnteredValue,userEnteredFormat.numberFormat', rows: fresh.map((e) => {
+        requests.push({ appendCells: { sheetId: tab.sheetId, fields: 'userEnteredValue,userEnteredFormat.numberFormat', rows: list.map((e) => {
           const values = Array.from({ length: width }, () => ({}));
           tab.write(e.data, now).forEach((v, n) => { values[tab.at[n]] = cell(v); });
           return { values };
         }) } });
       }
-    }
-    if (requests.length) await this.request(`${SHEETS}/${id}:batchUpdate`, { requests });
+      if (requests.length) await this.request(`${SHEETS}/${id}:batchUpdate`, { requests });
 
-    // 4. Mark as saved, unless it changed again in the meantime.
-    const done = sent.map((e) => {
-      const cur = store.entries.get(e.key);
-      if (!cur) return null;
-      if (cur.rev !== e.rev) return { ...cur, synced: true };
-      return e.deleted ? { key: e.key, drop: true } : { ...cur, dirty: false, synced: true };
-    }).filter(Boolean);
+      // Mark as saved, unless it changed again in the meantime.
+      await store.commit(part.map(({ e }) => {
+        const cur = store.entries.get(e.key);
+        if (!cur) return null;
+        if (cur.rev !== e.rev) return { ...cur, synced: true };
+        return e.deleted ? { key: e.key, drop: true } : { ...cur, dirty: false, synced: true };
+      }).filter(Boolean));
+    }
+
     this.problems = problems;
-    await store.commit(done, { lastSync: Date.now(), joining: null });
-    return { taken: fresh.length, sent: sent.length, problems };
+    await store.commit([], { lastSync: Date.now(), joining: null });
+    return { taken: fresh.length, sent: jobs.length, problems };
   }
 
   /** Writes one row. Only our own columns, so extra columns someone added in the Sheet stay as they are. */

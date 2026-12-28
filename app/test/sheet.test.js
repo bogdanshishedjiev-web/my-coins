@@ -162,3 +162,22 @@ test('backup and restore', async () => {
   assert.equal(a.store.get('records', 'r1').amount, 1250);
   await assert.rejects(a.store.restore({}), /not a My Coins backup/);
 });
+
+test('years of records go in parts, and a line that breaks halfway goes on where it stopped', async () => {
+  const { g, a, b } = await two();
+  await a.store.write(Array.from({ length: 4000 }, (_, i) => ['records', rec(`big${i}`, { note: `n${i}` })]));
+  let posts = 0;
+  g.before = (method) => { if (method === 'POST' && ++posts === 3) g.fail = 'after'; }; // the third part arrives, but its answer is lost
+  await assert.rejects(a.sync.sync());
+  assert.equal(a.store.waiting, 1000);
+  g.fail = null; g.before = null;
+  await a.sync.sync(); await b.sync.sync();
+  assert.equal(a.store.waiting, 0);
+  assert.equal(g.tab('Records').rows.length, 1 + 4001);
+  same(a, b);
+  await a.store.write(Array.from({ length: 4000 }, (_, i) => ['records', `big${i}`, null])); // Undo of the import
+  await a.sync.sync();
+  assert.equal(a.store.all('records').length, 1);
+  await b.sync.sync({ acceptLoss: true });
+  same(a, b);
+});
