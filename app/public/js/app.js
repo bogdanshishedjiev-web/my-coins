@@ -37,6 +37,31 @@ const app = {
   },
 };
 
+/**
+ * A new version arrives in the background while the old one runs. The page then opens again by itself, but only right
+ * after opening or while out of sight, and never while something is open, being typed or being saved. Settings shows it too.
+ */
+function keepUpToDate(app) {
+  const sw = navigator.serviceWorker, had = !!sw.controller;
+  sw.register('sw.js').then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  sw.addEventListener('controllerchange', () => {
+    if (!had || app.newVersion) return; // the very first visit has nothing to replace
+    app.newVersion = true;
+    app.settingsChanged();
+    const look = async () => {
+      const calm = !app.dragging && !app.sync.working && !document.querySelector('dialog[open], .lock') && !document.activeElement?.matches('input, textarea, select');
+      if (!calm || (performance.now() > 20000 && document.visibilityState === 'visible')) return;
+      clearInterval(timer);
+      await app.store.saving.catch(() => {});
+      location.reload();
+    };
+    const timer = setInterval(look, 1000);
+    look();
+  });
+}
+
 async function start() {
   app.store = await new Store(app.demo ? 'my-coins-demo' : 'my-coins').open();
   const { store } = app;
@@ -65,7 +90,7 @@ async function start() {
     });
     navigator.storage?.persist?.().catch(() => {});
     if (!store.db) toast('This browser does not let the app store anything. Records will be lost when you close it.');
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator) keepUpToDate(app);
   }
   // A page left open overnight still shows the right "today".
   let day = new Date().toDateString();

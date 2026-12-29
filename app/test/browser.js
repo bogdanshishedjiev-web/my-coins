@@ -302,6 +302,38 @@ test('opens without internet once visited', async () => {
   await a.context.close();
 });
 
+test('a new version opens by itself, and a mix of old and new files never does', async (errors) => {
+  // The app as it is, and the same app one version later.
+  const { createServer } = await import('node:http'), { createHash } = await import('node:crypto');
+  const get = async (f) => (await fetch(URL_ + f)).text();
+  const oldSw = await get('sw.js'), oldNumber = await get('js/version.js'), newNumber = oldNumber.replace(/VERSION = \d+/, 'VERSION = 9999');
+  const sum = (t) => createHash('sha256').update(t).digest('base64');
+  const swap = { sw: oldSw, number: oldNumber };
+  const s = createServer(async (q, r) => {
+    const path = q.url.split('?')[0], own = { '/sw.js': swap.sw, '/js/version.js': swap.number }[path];
+    const b = await fetch(URL_ + q.url.slice(1));
+    r.writeHead(b.status, { 'Content-Type': b.headers.get('content-type') ?? 'text/plain' }).end(own ?? Buffer.from(await b.arrayBuffer()));
+  });
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
+  const context = await browser.newContext(), page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const version = async () => { await page.click('[aria-label=Settings]'); const t = await page.locator('text=My Coins, version').innerText(); await page.click('.panel header button'); return t; };
+  await page.goto(`http://localhost:${s.address().port}/`); await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload(); await page.waitForSelector('.coin');
+  const before = await version();
+  swap.sw = oldSw.replace(/const VERSION = '\w+'/, "const VERSION = 'later'").replace(sum(oldNumber), sum(newNumber));
+  assert.notEqual(swap.sw, oldSw);
+  await page.reload(); await page.waitForSelector('.coin'); await page.waitForTimeout(1500);
+  await page.reload(); await page.waitForSelector('.coin');
+  assert.equal(await version(), before); // the number file was still the old one
+  swap.number = newNumber;
+  await page.reload();
+  await page.waitForFunction(async () => (await caches.keys()).join() === 'my-coins-later');
+  await page.waitForTimeout(2500); await page.waitForSelector('.coin');
+  assert.match(await version(), /version 9999/);
+  await context.close(); s.close();
+});
+
 test('computer size, mouse and keyboard', async () => {
   const a = await open({ query: '?demo', phone: false });
   await a.shot('desktop');

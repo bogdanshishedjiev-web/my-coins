@@ -7,6 +7,7 @@ import { choosePin } from './lock.js';
 import { editCoin } from './coins.js';
 import { openTags } from './tags.js';
 import { canConnect } from './google.js';
+import { VERSION } from './version.js';
 
 export function openSettings(app) {
   const { store } = app;
@@ -39,6 +40,8 @@ export function openSettings(app) {
       app.demo ? null : h('section', { className: 'card' }, h('h3', {}, 'PIN on this device'), m.pin
         ? h('div', { className: 'actions' }, button('Remove PIN', async () => { await store.setMeta({ pin: null }); p.draw(); toast('PIN removed.'); }, 'danger'), button('Change PIN', () => choosePin(app)))
         : [h('p', {}, 'Off. A PIN stops others from opening the app on this device.'), h('div', { className: 'actions' }, button('Set a PIN', () => choosePin(app)))]),
+      app.newVersion ? h('section', { className: 'card' }, h('p', {}, 'A new version of the app is ready.'), h('div', { className: 'actions' }, button('Open the new version', () => location.reload(), 'primary'))) : null,
+      h('p', { className: 'hint' }, `My Coins, version ${VERSION}`),
     ];
   });
 
