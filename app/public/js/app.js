@@ -2,7 +2,7 @@ import { Store } from './store.js';
 import { STARTERS } from './core.js';
 import { h, button, toast, redraw } from './ui.js';
 import { icon } from './icons.js';
-import { coinsPage } from './coins.js';
+import { coinsPage, room } from './coins.js';
 import { recordsPage } from './records.js';
 import { reportsPage } from './reports.js';
 import { queriesPage } from './queries.js';
@@ -79,6 +79,8 @@ async function start() {
   const later = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; if (!(app.page === 'queries' && document.activeElement?.matches('#page textarea, #page input'))) app.draw(); }); };
   store.addEventListener('change', later);
   app.sync.addEventListener('state', () => { if (app.page === 'coins') later(); });
+  let fit = JSON.stringify(room());
+  addEventListener('resize', () => { const now = JSON.stringify(room()); if (now !== fit) { fit = now; if (app.page === 'coins') later(); } });
   app.draw();
 
   if (!app.demo) {

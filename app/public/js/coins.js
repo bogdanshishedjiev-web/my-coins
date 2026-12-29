@@ -1,12 +1,23 @@
 // Home screen: rows of coins that can be dragged onto each other.
 import { h, button, panel, field, select, toast, attempt, disc, iconButton, ask } from './ui.js';
 import { icon, ICONS } from './icons.js';
-import { KINDS, KIND_NAMES, PALETTE, flow, money, balances, turnover, totals, totalBalance, within, period, periodName, shiftPeriod, today, planned, uid, typedCents, isCurrency, cleanCoin } from './core.js';
+import { KINDS, KIND_NAMES, PALETTE, flow, money, balances, turnover, totals, totalBalance, within, period, periodName, shiftPeriod, today, iso, planned, uid, typedCents, isCurrency, cleanCoin } from './core.js';
 import { openEntry } from './entry.js';
 import { recordRow } from './records.js';
 
 const ONE = { income: 'income source', account: 'account', expense: 'expense category', goal: 'savings goal', debt: 'debt' };
 const CURRENCIES = ['EUR', 'USD', 'GBP', 'BGN', 'CHF', 'RON', 'TRY', 'RSD', 'PLN', 'CZK', 'HUF', 'SEK', 'NOK', 'DKK', 'UAH', 'RUB', 'JPY', 'CAD', 'AUD'];
+
+/**
+ * The first page has two parts, as in CoinKeeper: accounts above, and below them expenses, income, goals or debts.
+ * Each part shows as many coins as fit and turns by itself, so both stay in sight without scrolling the page.
+ */
+export function room(notices = 0) {
+  const across = Math.max(4, Math.floor((Math.min(innerWidth, 760) - 36) / 80));
+  const rows = (above) => Math.floor((innerHeight - 340 - notices * 57 - above * 94) / 112); // the bars and headings take the 340
+  const above = rows(4) >= 3 ? 4 : rows(3) >= 3 ? 3 : rows(2) >= 2 ? 2 : 1; // categories get their rows first
+  return { across, above: across * above, below: across * Math.min(4, Math.max(1, rows(above))) };
+}
 
 export function coinsPage(app) {
   const { store } = app, S = store.settings, now = period('month', today(), S.monthStart);
@@ -27,19 +38,44 @@ export function coinsPage(app) {
   const top = h('div', { className: 'top' },
     [['Spent', t.Expense], ['Balance', total.sum], ['Received', t.Income]].map(([l, v]) => h('div', { className: l === 'Balance' ? 'mid' : '' }, h('small', {}, l), h('b', {}, money(v, S.currency, { short: true, whole: true })))));
 
-  const page = h('div', { className: 'coins' },
-    h('div', { className: 'bar' }, h('span', { className: 'month' }, periodName('month', now)), app.syncChip(), iconButton('gear', 'Settings', app.openSettings)),
-    top,
+  const notices = [
     (t.missing || total.missing) ? button('Some amounts need an exchange rate. Tap to set it.', app.openSettings, 'notice') : null,
     due.length ? button(`${due.length} planned ${due.length === 1 ? 'record is' : 'records are'} waiting for you`, () => app.go('records'), 'notice') : null,
-    KINDS.map((kind) => h('section', { className: 'tray', 'data-kind': kind }, h('h2', {}, KIND_NAMES[kind]),
-      h('div', { className: 'grid' },
-        store.coins.filter((c) => c.kind === kind && !c.hidden).map((c) => h('button', {
-          type: 'button', className: `coin ${kind}`, 'data-id': c.id, onclick: () => openCoin(app, c.id),
-          'aria-label': `${c.name}, ${money(value(c), c.currency)}${small(c) ? `, ${small(c)}` : ''}`,
-        }, h('span', { className: 'name' }, c.name), disc(c, { value: value(c) }), h('b', {}, figure(c)), small(c) && h('small', {}, small(c)))),
-        h('button', { type: 'button', className: 'coin add', onclick: () => editCoin(app, { kind }), 'aria-label': `Add ${ONE[kind]}` }, h('span', { className: 'name' }, 'Add'), h('span', { className: 'disc plus' }, icon('plus')))))),
-    h('p', { className: 'hint center' }, 'Drag a coin onto another one to move money. Hold a coin to change its place.'),
+  ].filter(Boolean);
+  const fits = room(notices.length), low = (app.view.low ??= 'expense'), at = (app.view.part ??= {});
+
+  function part(kind, size, tabs) {
+    const list = store.coins.filter((c) => c.kind === kind && !c.hidden), parts = Math.ceil(list.length / size) || 1, many = KIND_NAMES[kind].toLowerCase();
+    const count = h('span', { className: 'count', 'aria-live': 'polite' }), grid = h('div', { className: 'grid' }, list.map((c) => h('button', {
+      type: 'button', className: `coin ${kind}`, 'data-id': c.id, onclick: () => openCoin(app, c.id),
+      'aria-label': `${c.name}, ${money(value(c), c.currency)}${small(c) ? `, ${small(c)}` : ''}`,
+    }, h('span', { className: 'name' }, c.name), disc(c, { value: value(c) }), h('b', {}, figure(c)), small(c) && h('small', {}, small(c)))));
+    // Every coin stays on the page and only changes its class, so a part can turn while a coin is in the air.
+    const turn = (step) => {
+      at[kind] = (((at[kind] ?? 0) + step) % parts + parts) % parts;
+      [...grid.children].forEach((el, i) => el.classList.toggle('away', Math.floor(i / size) !== at[kind]));
+      count.textContent = `${at[kind] + 1} of ${parts}`;
+    };
+    at[kind] = Math.min(at[kind] ?? 0, parts - 1);
+    // A shorter last part keeps the height, so the part below stays where it is.
+    if (parts > 1) grid.style.minHeight = `${(size / fits.across) * 94 - 4}px`;
+    turn(0);
+    const arrow = (step, pic, label) => { const el = iconButton(pic, `${label} ${many}`, () => turn(step)); el.turn = () => turn(step); el.classList.add('turn'); return el; };
+    const tray = h('section', { className: 'tray', 'data-kind': kind }, tabs,
+      h('div', { className: 'tray-head' }, tabs ? null : h('h2', {}, KIND_NAMES[kind]),
+        parts > 1 ? h('div', { className: 'parts' }, arrow(-1, 'left', 'Previous'), count, arrow(1, 'right', 'Next')) : null,
+        list.length ? h('button', { type: 'button', className: 'add', onclick: () => arrange(app, kind), 'aria-label': `Change ${many}` }, 'Change')
+          : h('button', { type: 'button', className: 'add', onclick: () => editCoin(app, { kind }), 'aria-label': `Add ${ONE[kind]}` }, icon('plus', 18), 'Add')),
+      grid);
+    tray.turn = parts > 1 ? turn : () => {};
+    return tray;
+  }
+  const tabs = h('div', { className: 'kinds' }, ['expense', 'income', 'goal', 'debt'].map((k) => h('button', { type: 'button', 'data-low': k, 'aria-pressed': String(k === low), onclick: () => { app.view.low = k; app.draw(); } }, KIND_NAMES[k])));
+
+  const page = h('div', { className: 'coins' },
+    h('div', { className: 'bar' }, h('span', { className: 'month' }, periodName('month', now)), app.syncChip(), iconButton('gear', 'Settings', app.openSettings)),
+    top, notices, part('account', fits.above), part(low, fits.below, tabs),
+    records.length ? null : h('p', { className: 'hint center' }, 'Drag a coin onto another one to move money. Press Change to add coins or put them in order.'),
   );
   drag(app, page);
   return page;
@@ -49,12 +85,12 @@ export function coinsPage(app) {
 
 function drag(app, page) {
   const { store } = app;
-  let d = null, justDragged = false;
+  let d = null, justDragged = false, swipe = null;
 
   const coinAt = (x, y) => {
     let best = null, near = 44;
     for (const el of page.querySelectorAll('.coin[data-id]')) {
-      if (el === d.el) continue;
+      if (el === d.el || el.classList.contains('away')) continue;
       const r = el.querySelector('.disc').getBoundingClientRect(), away = Math.hypot(r.x + r.width / 2 - x, r.y + r.height / 2 - y);
       if (away < near) { near = away; best = el; }
     }
@@ -82,7 +118,17 @@ function drag(app, page) {
     if (v) { scrollBy(0, v / 6); aim(); }
   }
 
+  // Resting on an arrow with a coin turns to the next part.
+  function overArrow() {
+    const el = [...page.querySelectorAll('.turn')].find((x) => { const r = x.getBoundingClientRect(); return d.x > r.left - 4 && d.x < r.right + 4 && d.y > r.top - 4 && d.y < r.bottom + 4; });
+    if (el === d.arrow) return;
+    clearInterval(d.turning);
+    d.arrow = el;
+    if (el) d.turning = setInterval(() => { el.turn(); navigator.vibrate?.(6); }, 650);
+  }
+
   function place() {
+    overArrow();
     d.ghost.style.transform = `translate(${d.x}px, ${d.y}px) translate(-50%, -50%) scale(1.12)`;
     aim();
   }
@@ -101,6 +147,7 @@ function drag(app, page) {
     const { el, coin, over, ok, mode, ghost } = d;
     clearTimeout(d.hold);
     clearInterval(d.timer);
+    clearInterval(d.turning);
     d = null;
     if (!mode) return;
     app.dragging = false;
@@ -121,7 +168,9 @@ function drag(app, page) {
 
   page.addEventListener('pointerdown', (e) => {
     const el = e.target.closest('.coin[data-id]');
-    if (!el || d || e.button) return;
+    if (d || e.button) return;
+    if (!el || el.classList.contains('expense')) swipe = { x: e.clientX, y: e.clientY, id: e.pointerId, tray: e.target.closest('.grid')?.parentElement };
+    if (!el) return;
     const coin = store.byId.get(el.dataset.id);
     if (!coin) return;
     d = { el, coin, id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY };
@@ -138,6 +187,18 @@ function drag(app, page) {
     d.el.setPointerCapture?.(d.id);
     begin('move');
   });
+  // A swipe sideways turns a part. Coins that can be dragged are left out, there a move means dragging.
+  page.addEventListener('pointerup', (e) => {
+    const s = swipe;
+    swipe = null;
+    if (!s?.tray || e.pointerId !== s.id || d?.mode) return;
+    const x = e.clientX - s.x;
+    if (Math.abs(x) < 50 || Math.abs(x) < 2 * Math.abs(e.clientY - s.y)) return;
+    s.tray.turn(x < 0 ? 1 : -1);
+    justDragged = true;
+    setTimeout(() => { justDragged = false; }, 60);
+  });
+  page.addEventListener('pointercancel', () => { swipe = null; });
   page.addEventListener('pointerup', (e) => { if (d && e.pointerId === d.id) end(true); });
   page.addEventListener('pointercancel', (e) => { if (d && e.pointerId === d.id) end(false); });
   // Stops the page from scrolling away under a coin that is being held.
@@ -147,11 +208,44 @@ function drag(app, page) {
   page.addEventListener('dragstart', (e) => e.preventDefault());
 }
 
+/** All coins of one kind in a list with large arrows, for putting them in order without dragging. */
+function arrange(app, kind) {
+  const { store } = app, many = KIND_NAMES[kind].toLowerCase();
+  const all = () => store.coins.filter((c) => c.kind === kind), seen = () => all().filter((c) => !c.hidden);
+  const put = async (list) => { await setOrder(app, [...list, ...all().filter((c) => c.hidden)]); p.draw(); };
+  const move = (c, to) => { const list = seen(), i = list.findIndex((x) => x.id === c.id); list.splice(to, 0, ...list.splice(i, 1)); return put(list); };
+  const mostUsed = () => {
+    const since = new Date();
+    since.setDate(since.getDate() - 90);
+    const from = iso(since), n = new Map(), before = seen();
+    // The last three months count most. Older use only decides between coins that were not used since.
+    for (const r of store.all('records')) for (const id of [r.from, r.to]) n.set(id, (n.get(id) ?? 0) + (r.date >= from ? 1e6 : 1));
+    put([...before].sort((a, b) => (n.get(b.id) ?? 0) - (n.get(a.id) ?? 0)));
+    toast('Most used first.', ['Undo', () => put(before)]);
+  };
+  const p = panel(`Change ${many}`, () => {
+    const list = seen();
+    return [
+      h('div', { className: 'actions' }, button(`Add ${ONE[kind]}`, () => editCoin(app, { kind })), list.length > 1 ? button('Most used first', mostUsed, 'primary') : null),
+      h('p', { className: 'hint' }, 'The top ones are shown first. The arrows move one up or down. Tap a name to rename or hide it.'),
+      h('div', { className: 'order' }, list.map((c, i) => h('div', { className: 'order-row', 'data-id': c.id },
+        h('button', { type: 'button', className: 'order-name', onclick: () => editCoin(app, c) }, disc(c, { size: 36 }), h('span', {}, c.name)),
+        h('button', { type: 'button', className: 'step', disabled: !i, onclick: () => move(c, i - 1), 'aria-label': `Move ${c.name} up` }, '↑'),
+        h('button', { type: 'button', className: 'step', disabled: i === list.length - 1, onclick: () => move(c, i + 1), 'aria-label': `Move ${c.name} down` }, '↓')))),
+    ];
+  });
+  const again = () => p.refresh();
+  store.addEventListener('change', again);
+  p.onclose = () => store.removeEventListener('change', again);
+}
+
+const setOrder = (app, list) => attempt(() => app.store.write(list.map((c, i) => [c, i]).filter(([c, i]) => c.order !== i).map(([c, i]) => ['coins', { ...c, order: i }])));
+
 function reorder(app, coin, other) {
   const list = app.store.coins.filter((c) => c.kind === coin.kind);
   const from = list.findIndex((c) => c.id === coin.id), to = list.findIndex((c) => c.id === other.id);
   list.splice(to, 0, ...list.splice(from, 1));
-  attempt(() => app.store.write(list.map((c, i) => [c, i]).filter(([c, i]) => c.order !== i).map(([c, i]) => ['coins', { ...c, order: i }])));
+  setOrder(app, list);
 }
 
 // ---------- one coin ----------

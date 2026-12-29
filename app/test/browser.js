@@ -58,8 +58,9 @@ test('drag by touch, amount, limit ring, edit, swipe, undo', async () => {
   assert.match(await a.text('.coin[aria-label^="Food,"] b'), /€24\.50/);
   assert.match(await a.text('.coin[aria-label^="Bank card,"] b'), /−€24\.50/);
   // Income can't go onto an expense.
-  await a.finger(await a.disc('Salary'), await a.disc('Food'));
-  assert.match(await a.text('.toast'), /onto an account first/);
+  await a.page.click('[data-low=income]');
+  await a.finger(await a.disc('Cash'), await a.disc('Salary'));
+  assert.match(await a.text('.toast'), /can't go from Cash to Salary/);
   await a.finger(await a.disc('Salary'), await a.disc('Cash'));
   await a.keys('100'); await a.page.click('.entry .actions .primary');
   await a.tab('records');
@@ -79,7 +80,7 @@ test('drag by touch, amount, limit ring, edit, swipe, undo', async () => {
   await a.context.close();
 });
 
-test('hold and move changes the order, a swipe over expenses scrolls', async () => {
+test('hold and move changes the order, a move up over expenses does nothing', async () => {
   const a = await open();
   await a.finger(await a.disc('Food'), await a.disc('Home'), { hold: 600 });
   const names = await a.page.locator('.coin.expense .name').allInnerTexts();
@@ -87,16 +88,16 @@ test('hold and move changes the order, a swipe over expenses scrolls', async () 
   assert.equal(await a.page.locator('dialog').count(), 0);
   const s = await a.disc('Shopping');
   await a.finger(s, [s[0], s[1] - 250], { steps: 20 });
-  assert.ok(await a.page.evaluate(() => scrollY) > 50, 'page scrolled');
   assert.equal(await a.page.locator('.ghost, dialog').count(), 0);
   await a.context.close();
 });
 
 test('coins: new, limit, rename, no lost limit, delete or hide', async () => {
   const a = await open();
-  await a.page.click('.tray[data-kind=expense] .add');
+  await a.page.click('[aria-label="Change expenses"]'); await a.page.click('button:text-is("Add expense category")');
   await a.page.fill('#coin-name', '<b>Pets</b>'); await a.page.fill('#coin-limit', '50');
-  await a.page.click('.panel .primary');
+  await a.page.click('dialog:last-of-type .primary');
+  await a.page.locator('.panel header button').last().click(); await a.page.click('[aria-label="Next expenses"]');
   await a.page.waitForSelector('.coin[aria-label^="<b>Pets</b>"]');
   await a.finger(await a.disc('Cash'), await a.disc('<b>Pets</b>'));
   await a.keys('60'); await a.page.click('.entry .actions .primary');
@@ -233,6 +234,57 @@ test('old categories go back to leva, with undo', async () => {
   await again(); await a.page.click('button:text-is("Correct 4")'); await a.page.waitForSelector('text=4 records corrected');
   await again(); await a.page.waitForSelector('text=0 new records');
   await a.context.close();
+});
+
+test('two parts that turn by themselves, both in sight, and an order without dragging', async () => {
+  for (const [width, height] of [[360, 640], [390, 800], [800, 1200]]) {
+    const a = await open({ context: await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: 'en-GB' }) });
+    const make = (kind, n, name) => Array.from({ length: n }, (_, i) => ({ id: `${kind}${i}`, kind, name: `${name} ${i + 1}`, currency: 'EUR', icon: kind === 'account' ? 'wallet' : 'bag', start: kind === 'account' ? 10000 * (i + 1) : 0, order: 20 + i }));
+    const day = await a.page.evaluate(() => new Date().toISOString().slice(0, 10));
+    const coins = [...make('account', 19, 'Account'), ...make('expense', 14, 'Category')];
+    const records = [1, 2].map((i) => ({ id: `r${i}`, date: day, from: 'account17', to: 'expense12', amount: 100, toAmount: 100, tags: [], note: '' }));
+    await a.page.click('[aria-label=Settings]');
+    await a.page.setInputFiles('#restore-file', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ app: 'my-coins', version: 1, coins, records, repeats: [], queries: [], settings: [] })) });
+    await a.page.click('button:text-is("Restore")'); await a.page.waitForSelector('text=things put back'); await a.page.click('.panel header button');
+    const names = (kind) => a.page.locator(`.coin.${kind}:visible .name`).allInnerTexts(), total = await a.text('.top .mid b');
+    await a.page.waitForSelector('.toast', { state: 'detached' });
+    assert.ok(await a.page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), `${width}: no scrolling`);
+    const [accounts, expenses] = [await names('account'), await names('expense')];
+    assert.ok(accounts.length >= 4 && expenses.length >= 4, `${width}: both in sight`);
+    await a.shot(`parts-${width}`);
+    // One part turns, the other stays. Turning on from the last part comes back to the first.
+    if (width === 800) { assert.deepEqual([accounts.length, expenses.length], [21, 22]); await a.context.close(); continue; } // a tablet has room for all
+    const low = (await a.at('.kinds'))[1];
+    await a.page.tap('[aria-label="Next accounts"]');
+    assert.notDeepEqual(await names('account'), accounts); assert.deepEqual(await names('expense'), expenses);
+    const parts = +(await a.text('[data-kind=account] .count')).split(' of ')[1];
+    for (let i = 1; i < parts; i++) { assert.equal((await a.at('.kinds'))[1], low, 'the lower part stays in place'); await a.page.tap('[aria-label="Next accounts"]'); }
+    assert.deepEqual(await names('account'), accounts); assert.equal((await a.at('.kinds'))[1], low);
+    if (width === 390) {
+      // A swipe over the expenses turns them.
+      const [x, y] = await a.disc('Food');
+      await a.finger([x + 200, y], [x + 20, y]);
+      assert.notDeepEqual(await names('expense'), expenses); assert.equal(await a.page.locator('dialog, .ghost').count(), 0);
+      await a.finger([x + 20, y], [x + 200, y]); assert.deepEqual(await names('expense'), expenses);
+      // Holding a coin on the arrow turns the part, then it can be dropped there.
+      const from = await a.disc('Cash'), next = await a.at('[aria-label="Next expenses"]');
+      await a.touch('touchStart', ...from); await a.touch('touchMove', from[0] + 20, from[1] + 20); await a.touch('touchMove', ...next);
+      await a.page.waitForTimeout(800);
+      const there = await a.page.locator('.coin.expense:visible .disc').first().boundingBox();
+      await a.touch('touchMove', there.x + 20, there.y + 20); await a.touch('touchEnd');
+      await a.page.waitForSelector('.entry'); assert.match(await a.text('.entry'), /Cash/); await a.page.keyboard.press('Escape'); await a.page.waitForSelector('.entry', { state: 'detached' });
+      // Order: most used first with undo, and arrows.
+      await a.page.tap('[aria-label="Change accounts"]'); await a.page.waitForTimeout(400); await a.shot('order');
+      const list = () => a.page.locator('.order-name').allInnerTexts(), before = await list();
+      await a.page.tap('button:text-is("Most used first")'); assert.equal((await list())[0], 'Account 18');
+      await a.page.tap('.toast button'); assert.deepEqual(await list(), before);
+      await a.page.tap('[aria-label="Move Bank card up"]'); assert.deepEqual((await list()).slice(0, 2), ['Bank card', 'Cash']);
+      await a.page.click('.panel header button');
+      assert.equal((await names('account'))[0], 'Bank card');
+    }
+    assert.equal(await a.text('.top .mid b'), total);
+    await a.context.close();
+  }
 });
 
 test('PIN locks, a wrong one does not open', async () => {
