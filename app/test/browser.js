@@ -6,6 +6,9 @@ import assert from 'node:assert/strict';
 import { server } from '../scripts/serve.js';
 import { FakeGoogle } from './fake-google.js';
 import { FILE } from './coinkeeper-sample.js';
+import { parseCsv } from '../public/js/csv.js';
+import { splitCoinKeeper, readCoinKeeper } from '../public/js/coinkeeper.js';
+import { STARTERS, cleanSettings } from '../public/js/core.js';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -199,7 +202,7 @@ test('a full CoinKeeper file: preview, choices, undo', async () => {
   await a.page.waitForSelector("text=match CoinKeeper's own");
   const purse = a.page.locator('label.line:has-text("Purse") input');
   await purse.uncheck(); await purse.check();
-  await a.page.click('summary:has-text("no euro twin")'); await a.shot('coinkeeper');
+  await a.page.waitForSelector('text=Food лв'); await a.shot('coinkeeper');
   await a.page.click('button:text-is("Import 7")');
   await a.page.waitForSelector('text=7 records imported');
   await a.page.click('.toast button'); await a.page.click('.panel header button');
@@ -211,6 +214,24 @@ test('a full CoinKeeper file: preview, choices, undo', async () => {
   await a.page.click('.panel header button');
   assert.match(await a.text('.coin[aria-label^="Purse,"] b'), /€1,450/);
   assert.equal(await a.page.locator('.coin[aria-label^="Cash,"]').count(), 0);
+  await a.context.close();
+});
+
+test('old categories go back to leva, with undo', async () => {
+  const a = await open(), was = readCoinKeeper(splitCoinKeeper(parseCsv(FILE)), {}, STARTERS, [], cleanSettings({}));
+  await a.page.click('[aria-label=Settings]');
+  const backup = { app: 'my-coins', version: 1, made: '2026-12-28', coins: [...was.coins, ...was.aside], records: was.records, repeats: [], queries: [], settings: [was.settings] };
+  await a.page.setInputFiles('#restore-file', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+  await a.page.click('button:text-is("Restore")'); await a.page.waitForSelector('text=things put back');
+  const again = async () => { await a.page.click('button:has-text("Import a file")'); await a.page.setInputFiles('#import-file', { name: 'fake.csv', mimeType: 'text/csv', buffer: Buffer.from(FILE) }); };
+  const hidden = (name) => a.page.locator('.pick button', { hasText: new RegExp(`${name}$`) }).count();
+  await again(); await a.page.waitForSelector('text=Put old categories back in leva'); await a.shot('correct');
+  await a.page.click('button:text-is("Correct 4")'); await a.page.waitForSelector('text=4 records corrected');
+  assert.deepEqual([await hidden('Food лв'), await hidden('Snacks')], [1, 0]);
+  await a.page.click('.toast button'); await a.page.waitForFunction(() => ![...document.querySelectorAll('.pick button')].some((x) => x.textContent.endsWith('Food лв')));
+  assert.equal(await hidden('Snacks'), 1);
+  await again(); await a.page.click('button:text-is("Correct 4")'); await a.page.waitForSelector('text=4 records corrected');
+  await again(); await a.page.waitForSelector('text=0 new records');
   await a.context.close();
 });
 

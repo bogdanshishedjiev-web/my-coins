@@ -105,6 +105,18 @@ const cell = (v) => {
 
 const PART = 1500; // changes in one packet, about 1 MB
 
+/** Rows that follow each other go as one block, which is much less work for Google when many change. */
+function together(requests) {
+  const out = [];
+  for (const r of requests) {
+    const last = out.at(-1)?.updateCells, u = r.updateCells;
+    if (last && u && last.start.sheetId === u.start.sheetId && last.start.columnIndex === u.start.columnIndex && last.start.rowIndex + last.rows.length === u.start.rowIndex
+      && last.rows[0].values.length === u.rows[0].values.length && last.fields === u.fields) last.rows.push(...u.rows);
+    else out.push(r);
+  }
+  return out;
+}
+
 export class SheetSync {
   constructor(store, request = googleRequest) {
     this.store = store;
@@ -185,7 +197,7 @@ export class SheetSync {
     }
     const tabs = await this.read(id);
     const problems = [], commits = [], where = new Map(), seen = new Set();
-    const ctx = { coins: new Map(store.byId) };
+    const ctx = { coins: new Map(store.byId) }, sheetCoins = new Map();
 
     // 1. Take over what is in the Sheet. Changes waiting on this device win over the Sheet.
     for (const tab of tabs) {
@@ -199,6 +211,12 @@ export class SheetSync {
         const key = `${tab.table}/${rid}`;
         const local = store.entries.get(key);
         const raw = tab.read(row.cells, ctx);
+        // The row may name a coin that was just deleted here. When our copy moved to another coin, it replaces the row.
+        if (raw.error && !added && local?.dirty && !tab.read(row.cells, { coins: new Map([...sheetCoins, ...ctx.coins]) }).error) {
+          seen.add(key);
+          where.set(key, row.index);
+          continue;
+        }
         if (raw.error) {
           problems.push(`${tab.title}, row ${row.index + 1}: ${raw.error}`);
           if (!added) { seen.add(key); where.set(key, null); } // leave the row and our copy alone
@@ -211,7 +229,7 @@ export class SheetSync {
         if (!local?.dirty) {
           if (!local || !local.synced || added || JSON.stringify(local.data) !== JSON.stringify(data)) commits.push({ key, table: tab.table, id: rid, data, rev: (local?.rev ?? 0) + 1, dirty: added, deleted: false, synced: true, was: local?.rev });
           if (tab.table === 'coins') ctx.coins.set(rid, data);
-        }
+        } else if (tab.table === 'coins' && local.deleted) sheetCoins.set(rid, data);
       }
     }
 
@@ -227,7 +245,9 @@ export class SheetSync {
     }
     // A coin that records still point to is put back instead of dropped.
     const goneIds = new Set(gone.map((e) => e.id));
-    const inUse = new Set([...store.all('records'), ...store.all('repeats')].flatMap((r) => (goneIds.has(r.id) ? [] : [r.from, r.to])));
+    // Records count as they are in the Sheet now: a record that moved to another coin no longer needs the old one.
+    const moved = new Map(commits.filter((c) => c.table === 'records' || c.table === 'repeats').map((c) => [c.id, c.data]));
+    const inUse = new Set([...store.all('records'), ...store.all('repeats')].flatMap((r) => { const x = moved.get(r.id) ?? r; return goneIds.has(r.id) ? [] : [x.from, x.to]; }));
     for (const e of gone) {
       const keep = putBack || (first && empty) || e.table === 'settings' || (e.table === 'coins' && inUse.has(e.id));
       commits.push(keep ? { ...e, dirty: true, rev: e.rev + 1, was: e.rev } : { key: e.key, drop: true, was: e.rev });
@@ -265,7 +285,7 @@ export class SheetSync {
           return { values };
         }) } });
       }
-      if (requests.length) await this.request(`${SHEETS}/${id}:batchUpdate`, { requests });
+      if (requests.length) await this.request(`${SHEETS}/${id}:batchUpdate`, { requests: together(requests) });
 
       // Mark as saved, unless it changed again in the meantime.
       await store.commit(part.map(({ e }) => {

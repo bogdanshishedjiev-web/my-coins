@@ -1,7 +1,7 @@
 // The import screen: choose a file, check how it is read, then save.
 import { h, button, panel, field, select, toast, attempt } from './ui.js';
 import { decode, parseCsv, findHeader, guessColumns, guessDecimal, guessMonthFirst, guessType, readRows, FIELDS } from './csv.js';
-import { splitCoinKeeper, readCoinKeeper } from './coinkeeper.js';
+import { splitCoinKeeper, readCoinKeeper, correctCoinKeeper } from './coinkeeper.js';
 import { TYPES, money, flow, dayName, cleanSettings, totalBalance, balances } from './core.js';
 
 export function openImport(app) {
@@ -14,7 +14,7 @@ export function openImport(app) {
       const all = parseCsv(decode(await picked.arrayBuffer()));
       if (all.length < 2) throw new Error('This file has no rows to import.');
       const file = splitCoinKeeper(all);
-      if (file) { s = { name: picked.name, file, join: {}, count: {} }; return; }
+      if (file) { s = { name: picked.name, file, count: {}, apart: true }; return; }
       const head = findHeader(all), rows = all.slice(head + 1);
       s = { name: picked.name, header: all[head], rows, map: guessColumns(all[head]), types: {}, noType: '', fileCurrency: store.settings.currency };
       guess();
@@ -41,8 +41,33 @@ export function openImport(app) {
     }
   }
 
+  /** Records from an earlier import that turned old lev categories into euro. */
+  function correction(fix) {
+    const n = fix.changed.length, others = store.all('records').length - n, back = [...new Set(fix.changed.flatMap((r) => [r.from, r.to]))];
+    const names = fix.coins.filter((c) => back.includes(c.id)).map((c) => c.name);
+    const put = async () => {
+      const changes = [...fix.coins.map((c) => ['coins', c]), ...fix.changed.map((r) => ['records', r]), ...fix.empty.map((c) => ['coins', c.id, null])];
+      const undo = [...fix.empty.map((c) => ['coins', c]), ...fix.changed.map((r) => ['records', store.get('records', r.id)]), ...fix.coins.map((c) => ['coins', c.id, null])];
+      if (await attempt(() => store.write(changes))) {
+        p.close();
+        toast(`${n} ${n === 1 ? 'record' : 'records'} corrected.`, ['Undo', () => attempt(() => store.write(undo))]);
+      }
+    };
+    return [
+      h('p', { className: 'hint' }, `${s.name}, a full CoinKeeper file`),
+      h('section', { className: 'card' }, h('h3', {}, 'Put old categories back in leva'),
+        h('p', {}, `${n} ${n === 1 ? 'record goes' : 'records go'} back to the old category or income source, with the amount in leva, as in CoinKeeper.`),
+        h('p', { className: 'hint' }, `Nothing is added twice. The other ${others} records, your account balances and your own changes to dates, tags and notes stay as they are.`),
+        fix.missing ? h('p', { className: 'hint' }, `${fix.missing} ${fix.missing === 1 ? 'record' : 'records'} from the file ${fix.missing === 1 ? 'is' : 'are'} not in the app. To add them, choose the file again afterwards.`) : null),
+      names.length ? h('p', { className: 'hint' }, `They stay out of sight on the first page, under Settings, Hidden coins: ${names.join(', ')}`) : null,
+      h('div', { className: 'actions' }, button('Other file', () => { s = null; p.draw(); }), button(`Correct ${n}`, put, 'primary')),
+    ];
+  }
+
   /** The preview of a full CoinKeeper file. Nothing needs choosing; the choices are there for those who want them. */
   function coinKeeper() {
+    const fix = correctCoinKeeper(s.file, store.coins, store.all('records'), store.all('repeats'), store.settings);
+    if (fix.changed.length) return correction(fix);
     out = readCoinKeeper(s.file, s, store.coins, store.all('records'), store.settings);
     const coins = [...store.coins.filter((c) => !out.aside.some((x) => x.id === c.id)), ...out.aside, ...out.coins], by = new Map(coins.map((c) => [c.id, c]));
     const total = totalBalance(coins, [...store.all('records'), ...out.records], out.settings), own = store.all('records').length - out.duplicates;
@@ -60,8 +85,6 @@ export function openImport(app) {
         h('p', { className: 'hint' }, out.checked.same === out.checked.of ? `Checked: the totals of all ${out.checked.of} categories and income sources match CoinKeeper's own.` : `Take care: ${out.checked.of - out.checked.same} of ${out.checked.of} totals differ from CoinKeeper's own.`)),
       shown.length ? h('section', { className: 'card' }, h('h3', {}, 'Accounts'), h('p', { className: 'hint' }, 'A tick counts the account in the total balance.'),
         shown.map((c) => h('label', { className: 'line' }, h('span', { className: 'check' }, h('input', { type: 'checkbox', checked: c.inTotal, onchange: (e) => { s.count[c.name] = e.target.checked; p.draw(); } }), c.name), h('b', {}, money(left.get(c.id), c.currency))))) : null,
-      out.lonely.length ? h('details', { className: 'card' }, h('summary', {}, `${out.lonely.length} old categories have no euro twin`), h('p', { className: 'hint' }, 'Join one to a category you use now, or leave it on its own.'),
-        out.lonely.map((x) => h('label', { className: 'line' }, h('span', {}, x.name), select([['', 'On its own'], ...x.options.map((o) => [o, o])], s.join[x.key] ?? '', (v) => { s.join[x.key] = v; p.draw(); })))) : null,
       old.length ? h('p', { className: 'hint' }, `Not used any more, so kept out of sight under Settings, Hidden coins: ${old.map((c) => c.name).join(', ')}`) : null,
       out.skipped.length ? h('details', { className: 'card' }, h('summary', {}, `${out.skipped.length} ${out.skipped.length === 1 ? 'row' : 'rows'} can not be used`), out.skipped.slice(0, 20).map((x) => h('p', { className: 'sample' }, `${x.why}: ${x.text}`))) : null,
       h('div', { className: 'actions' }, button('Other file', () => { s = null; p.draw(); }), button(`Import ${out.records.length}`, save, 'primary', { disabled: !out.records.length })),

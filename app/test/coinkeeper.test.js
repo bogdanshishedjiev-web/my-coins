@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCsv } from '../public/js/csv.js';
-import { splitCoinKeeper, readCoinKeeper } from '../public/js/coinkeeper.js';
+import { splitCoinKeeper, readCoinKeeper, correctCoinKeeper } from '../public/js/coinkeeper.js';
 import { FILE } from './coinkeeper-sample.js';
 import { STARTERS, balances, totals, flow, cleanSettings } from '../public/js/core.js';
 
@@ -35,4 +35,39 @@ test('a CoinKeeper file: join, count, and choosing it twice', () => {
   const again = read({}, [...STARTERS, ...out.coins], out.records);
   assert.deepEqual([again.records.length, again.duplicates], [0, 7]);
   assert.equal(splitCoinKeeper(parseCsv('Date,Type,Amount\n1/2/2026,Expense,5\n')), null);
+});
+
+test('a CoinKeeper file: old categories kept apart, in leva', () => {
+  const out = read({ apart: true }), named = (n) => out.coins.find((c) => c.name === n), by = new Map(out.coins.map((c) => [c.id, c]));
+  assert.deepEqual([named('Food лв').currency, named('Food лв').hidden, named('Food').currency, named('Food').hidden], ['BGN', true, 'EUR', false]);
+  assert.deepEqual([out.records[1].amount, out.records[1].toAmount, out.lonely.length], [1956, 1956, 0]);
+  assert.deepEqual(balances(out.coins.filter((c) => c.kind === 'account'), out.records), balances(read().coins.filter((c) => c.kind === 'account'), read().records));
+  assert.equal(totals(out.records, by, out.settings).Income, 150000);
+});
+
+test('a CoinKeeper file: correcting an earlier import', () => {
+  const file = splitCoinKeeper(parseCsv(FILE)), key = read().lonely[0].key;
+  for (const join of [{}, { [key]: 'Food' }]) {
+    const was = read({ join }), want = read({ apart: true }), id = (n) => was.coins.find((c) => c.name === n)?.id, lev = want.coins.find((c) => c.name === 'Food лв').id;
+    const own = { id: 'mine', date: '2026-12-29', from: id('Purse'), to: id('Food'), amount: 700, toAmount: 700, tags: [], note: 'since' };
+    const records = [...was.records.map((r) => ({ ...r })), own];
+    records[1].note = 'my own words';
+    Object.assign(records[2], { amount: 3912, toAmount: 2000 }); // the amount was edited since
+    records.splice(4, 1); // and one record was deleted
+    const fix = correctCoinKeeper(file, was.coins, records, [], settings), at = new Map(fix.changed.map((r) => [r.id, r]));
+    assert.deepEqual([fix.changed.length, fix.missing], [4, 1]);
+    assert.deepEqual(at.get(records[1].id), { ...records[1], to: lev, toAmount: 1956 });
+    assert.deepEqual(at.get(records[2].id), { ...records[2], to: lev, toAmount: 3912 });
+    assert.deepEqual(at.get(records[3].id), want.records[3]);
+    assert.equal(at.has('mine'), false);
+    assert.deepEqual(fix.empty.map((c) => c.name).sort(), join[key] ? [] : ['Snacks']);
+    const gone = new Set(fix.empty.map((c) => c.id)), coins = [...was.coins.filter((c) => !gone.has(c.id)), ...fix.coins], all = records.map((r) => at.get(r.id) ?? r);
+    assert.equal(correctCoinKeeper(file, coins, all, [], settings).changed.length, 0);
+    assert.equal(read({ apart: true }, coins, all).records.length, 1);
+    const mine = { ...want.coins.find((c) => c.name === 'Food лв'), id: 'made-by-hand' }, reuse = correctCoinKeeper(file, [...was.coins, mine], records, [], settings);
+    assert.equal(reuse.changed.find((r) => r.id === records[1].id).to, 'made-by-hand');
+    assert.equal(reuse.coins.some((c) => c.name === 'Food лв'), false);
+    const ids = new Set(coins.map((c) => c.id));
+    assert.ok(all.every((r) => ids.has(r.from) && ids.has(r.to)));
+  }
 });

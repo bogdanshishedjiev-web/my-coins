@@ -181,3 +181,17 @@ test('years of records go in parts, and a line that breaks halfway goes on where
   await b.sync.sync({ acceptLoss: true });
   same(a, b);
 });
+
+test('a coin is emptied and deleted at once: records reach the Sheet, and no device brings the coin back', async () => {
+  const { a, b } = await two();
+  const [old, fresh] = [cleanCoin({ id: 'old', kind: 'expense', name: 'Old', currency: 'EUR' }), cleanCoin({ id: 'new', kind: 'expense', name: 'New', currency: 'EUR' })];
+  await a.store.write([['coins', old], ['records', rec('r2', { to: 'old' })], ['records', rec('r3', { to: 'old' })]]);
+  await a.sync.sync(); await b.sync.sync();
+  await a.store.write([['coins', fresh], ['records', rec('r2', { to: 'new' })], ['records', rec('r3', { to: 'new' })], ['coins', 'old', null]]);
+  const sent = await a.sync.sync();
+  assert.deepEqual([sent.problems, a.store.waiting], [[], 0]);
+  await b.sync.sync(); await a.sync.sync();
+  same(a, b);
+  assert.equal(b.store.get('coins', 'old'), undefined);
+  assert.equal(b.store.get('records', 'r3').to, 'new');
+});

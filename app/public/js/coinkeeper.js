@@ -49,23 +49,24 @@ export function splitCoinKeeper(rows) {
 /**
  * Turns the file into coins and records. Accounts keep their own currency and end on CoinKeeper's balance to the cent.
  * Categories and income sources in leva become euro, and join the one with the same name.
+ * With apart they stay as they were in CoinKeeper: on their own, under their old name and in leva.
  * join: { 'old name': 'name to join' }; count: { 'account name': false } leaves it out of the total balance.
  */
-export function readCoinKeeper(file, { join = {}, count = {} }, coins, records, settings) {
-  const euro = settings.currency === 'EUR', lev = (cur) => euro && cur === 'BGN';
+export function readCoinKeeper(file, { join = {}, count = {}, apart = false }, coins, records, settings) {
+  const euro = settings.currency === 'EUR', lev = (cur) => euro && cur === 'BGN', turn = (cur) => !apart && lev(cur);
   const at = new Map(), made = new Map(), skipped = [], lonely = [];
   for (const kind of ['income', 'expense']) {
-    const base = (name, cur) => (lev(cur) ? name.replace(OLD, '') || name : name);
-    const now = new Set(file[kind].filter((r) => !lev(r[4])).map((r) => r[0]));
+    const base = (name, cur) => (turn(cur) ? name.replace(OLD, '') || name : name);
+    const now = new Set(file[kind].filter((r) => !turn(r[4])).map((r) => r[0]));
     // Coins in use now go first, so a joined old one takes their look and limit.
-    for (const [name, budget, , pic, cur] of [...file[kind]].sort((a, b) => lev(a[4]) - lev(b[4]))) {
+    for (const [name, budget, , pic, cur] of [...file[kind]].sort((a, b) => turn(a[4]) - turn(b[4]))) {
       const own = base(name, cur), key = `${kind}|${own}`;
-      if (lev(cur) && !now.has(own)) lonely.push({ kind, key, name: own, options: [...now] });
-      const into = lev(cur) && now.has(join[key]) ? join[key] : own, k = `${kind}|${into}`;
+      if (turn(cur) && !now.has(own)) lonely.push({ kind, key, name: own, options: [...now] });
+      const into = turn(cur) && now.has(join[key]) ? join[key] : own, k = `${kind}|${into}`;
       let c = made.get(k);
       if (!c) {
         const limit = kind === 'expense' ? Math.max(0, cents(budget) || 0) : 0;
-        c = { id: idOf(k), kind, name: into, currency: lev(cur) ? 'EUR' : cur, icon: ICON[pic] ?? 'coin', limit: lev(cur) && limit ? toEuro(limit) : limit, used: 0, last: '' };
+        c = { id: idOf(apart && lev(cur) ? `${k}|${cur}` : k), kind, name: into, currency: turn(cur) ? 'EUR' : cur, icon: ICON[pic] ?? 'coin', limit: turn(cur) && limit ? toEuro(limit) : limit, used: 0, last: '' };
         made.set(k, c);
       }
       at.set(`${kind}|${name}`, c);
@@ -89,8 +90,8 @@ export function readCoinKeeper(file, { join = {}, count = {} }, coins, records, 
       const v = otherCur === settings.currency ? other : lev(otherCur) ? other / LEV : 0;
       if (v && !lev(c)) { const x = rate.get(c) ?? [0, 0]; rate.set(c, [x[0] + v, x[1] + own]); }
     }
-    if (from.kind === 'income' && lev(cur)) a = gotCur === 'EUR' ? b : toEuro(a);
-    if (to.kind === 'expense' && lev(gotCur)) b = cur === 'EUR' ? a : toEuro(b);
+    if (from.kind === 'income' && turn(cur)) a = gotCur === 'EUR' ? b : toEuro(a);
+    if (to.kind === 'expense' && turn(gotCur)) b = cur === 'EUR' ? a : toEuro(b);
     const text = r.join('|'), n = (seen.get(text) ?? 0) + 1;
     const x = cleanRecord({ id: idOf(`${text}|${n}`), date: day(d), from: from.id, to: to.id, amount: a, toAmount: b, tags, note: note.replace(/\s+/g, ' ') });
     if (!okRecord(x)) { bad('No date or amount'); continue; }
@@ -106,7 +107,7 @@ export function readCoinKeeper(file, { join = {}, count = {} }, coins, records, 
   for (const c of list) {
     const recent = c.last.startsWith(year);
     if (c.kind === 'account') c.start = c.now - c.flow;
-    c.hidden = c.kind === 'account' ? !c.now && (lev(c.currency) || !recent) : !recent;
+    c.hidden = c.kind === 'account' ? !c.now && (lev(c.currency) || !recent) : !recent || lev(c.currency);
   }
   list.sort((x, y) => x.hidden - y.hidden || lev(x.currency) - lev(y.currency) || y.used - x.used);
 
@@ -122,5 +123,56 @@ export function readCoinKeeper(file, { join = {}, count = {} }, coins, records, 
     aside: coins.filter((c) => starter.has(c.id) && !c.hidden && !c.start && !busy.has(c.id)).map((c) => ({ ...c, hidden: true })),
     settings: cleanSettings({ ...settings, rates }),
     checked: { same: tables.filter(Boolean).length, of: tables.length },
+  };
+}
+
+/**
+ * Puts records that an earlier import turned into euro back in leva, on their old categories.
+ * Only what that import wrote is changed. Dates, tags, notes, other coins and amounts edited since stay as they are.
+ */
+export function correctCoinKeeper(file, coins, records, repeats, settings) {
+  const have = new Map(records.map((r) => [r.id, r])), named = new Map(coins.map((c) => [c.id, c]));
+  const first = readCoinKeeper(file, {}, [], [], settings), next = readCoinKeeper(file, { apart: true }, [], [], settings);
+  // A coin of that name and currency which is in the app already is used, not made a second time.
+  for (const c of next.coins) {
+    const same = !named.has(c.id) && coins.find((x) => x.kind === c.kind && x.currency === c.currency && x.name.trim() === c.name);
+    if (!same) continue;
+    for (const r of next.records) { if (r.from === c.id) r.from = same.id; if (r.to === c.id) r.to = same.id; }
+    c.id = same.id;
+  }
+  // An old category may have been joined to another one at the import. Where most of its records are tells.
+  const join = {};
+  for (const x of first.lonely) {
+    const own = idOf(x.key), side = x.kind === 'income' ? 'from' : 'to', votes = new Map();
+    for (const r of first.records) if (r[side] === own && have.has(r.id)) { const v = have.get(r.id)[side]; votes.set(v, (votes.get(v) ?? 0) + 1); }
+    const most = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
+    const into = x.options.find((o) => idOf(`${x.kind}|${o}`) === most);
+    if (into) join[x.key] = into;
+  }
+  const before = new Map(readCoinKeeper(file, { join }, [], [], settings).records.map((r) => [r.id, r]));
+  const after = new Map(next.coins.map((c) => [c.id, c])), currency = (id) => (after.get(id) ?? named.get(id))?.currency;
+
+  const changed = [];
+  let missing = 0;
+  for (const want of next.records) {
+    const now = have.get(want.id), old = before.get(want.id);
+    if (!now) { missing++; continue; }
+    const r = { ...now };
+    for (const [side, sum, otherSide, otherSum] of [['from', 'amount', 'to', 'toAmount'], ['to', 'toAmount', 'from', 'amount']]) {
+      if (now[side] !== old[side] || old[side] === want[side]) continue;
+      r[side] = want[side];
+      if (now[sum] === old[sum] && now[otherSum] === old[otherSum]) r[sum] = want[sum];
+      else r[sum] = currency(now[otherSide]) === currency(want[side]) ? now[otherSum] : Math.max(1, Math.round(now[sum] * LEV));
+    }
+    if (r.from !== now.from || r.to !== now.to) changed.push(r);
+  }
+  const fixed = new Map(changed.map((r) => [r.id, r]));
+  const used = new Set([...records.map((r) => fixed.get(r.id) ?? r), ...repeats].flatMap((r) => [r.from, r.to]));
+  const wrote = new Set([...before.values()].flatMap((r) => [r.from, r.to]));
+  return {
+    changed, missing,
+    coins: next.coins.filter((c) => used.has(c.id) && !named.has(c.id)).map((c, n) => ({ ...c, order: coins.length + n })),
+    // Euro coins that only the earlier import needed, now empty.
+    empty: changed.length ? coins.filter((c) => wrote.has(c.id) && !after.has(c.id) && !used.has(c.id)) : [],
   };
 }
