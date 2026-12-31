@@ -10,6 +10,7 @@ import { openSettings } from './settings.js';
 import { Runner } from './query.js';
 import { AutoSync } from './autosync.js';
 import { comeBack } from './google.js';
+import { takePayments } from './payments.js';
 import { reopenEntry } from './entry.js';
 import { lock } from './lock.js';
 import { demoData } from './demo.js';
@@ -22,7 +23,7 @@ const app = {
   settingsChanged() {},
   openSettings: () => openSettings(app),
   go(page) { app.page = page; app.draw(); scrollTo(0, 0); },
-  unlocked() { app.draw(); reopenEntry(app); },
+  unlocked() { app.draw(); reopenEntry(app); takePayments(app); },
   syncChip() {
     if (app.demo) return h('span', { className: 'chip-note' }, 'Made-up data');
     const s = app.sync.state();
@@ -74,7 +75,7 @@ function watchCalm(app) {
   for (const type of ['pointerdown', 'keydown', 'wheel']) addEventListener(type, () => { touched = performance.now(); }, { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') shown = performance.now(); });
   return () => {
-    if (document.visibilityState !== 'visible' || app.dragging || app.newVersion || app.page !== 'coins') return false;
+    if (document.visibilityState !== 'visible' || app.dragging || app.newVersion || app.page !== 'coins' || location.hash) return false;
     if (document.querySelector('dialog[open]:not(.lock)') || document.activeElement?.matches('input, textarea, select')) return false;
     return touched < shown || performance.now() - touched > 20000;
   };
@@ -104,7 +105,10 @@ async function start() {
 
   if (!app.demo) {
     lock(app);
+    const arrived = () => { if (!document.querySelector('.lock')) takePayments(app); };
     if (!document.querySelector('.lock')) reopenEntry(app);
+    arrived();
+    addEventListener('hashchange', arrived);
     let left = 0;
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') left = Date.now();

@@ -3,6 +3,7 @@ import { h, button, panel, field, select, toast, attempt, disc, iconButton, ask 
 import { icon, ICONS } from './icons.js';
 import { KINDS, KIND_NAMES, PALETTE, flow, money, balances, turnover, totals, totalBalance, within, period, periodName, shiftPeriod, today, iso, planned, uid, typedCents, isCurrency, cleanCoin } from './core.js';
 import { openEntry } from './entry.js';
+import { paymentsNotice } from './payments.js';
 import { byDay } from './records.js';
 
 const ONE = { income: 'income source', account: 'account', expense: 'expense category', goal: 'savings goal', debt: 'debt' };
@@ -39,6 +40,7 @@ export function coinsPage(app) {
     [['Spent', t.Expense], ['Balance', total.sum], ['Received', t.Income]].map(([l, v]) => h('div', { className: l === 'Balance' ? 'mid' : '' }, h('small', {}, l), h('b', {}, money(v, S.currency, { short: true, whole: true })))));
 
   const notices = [
+    paymentsNotice(app),
     app.newVersion ? button('A new version is ready. Tap here to open it.', () => location.reload(), 'notice new-version') : null,
     (t.missing || total.missing) ? button('Some amounts need an exchange rate. Tap to set it.', app.openSettings, 'notice') : null,
     due.length ? button(`${due.length} planned ${due.length === 1 ? 'record is' : 'records are'} waiting for you`, () => app.go('records'), 'notice') : null,

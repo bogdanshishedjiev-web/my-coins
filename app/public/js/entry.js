@@ -1,6 +1,7 @@
 // The amount screen: opens when a coin is let go over another one, and for editing a record.
 import { h, button, panel, field, select, toast, attempt, disc, chips } from './ui.js';
 import { icon } from './icons.js';
+import { settlePayment } from './payments.js';
 import { suggestTags, readTags, tagList } from './tags.js';
 import { flow, money, typedCents, today, addDays, dayName, convert, balances, turnover, within, period, uid, EVERY, advance, isDate, toDate, cleanSettings } from './core.js';
 
@@ -109,6 +110,7 @@ export function openEntry(app, { from, to, record, plan, draft }) {
     if (await attempt(() => store.write(changes))) {
       finished = true;
       dropDraft();
+      if (s.payment) await attempt(() => settlePayment(store, s.payment, base));
       p.close();
       const planned = !record && !plan && s.date > today();
       const line = app.sync.state().kind, here = line === 'tap' || (line !== 'off' && !navigator.onLine) ? ' on this device' : '';

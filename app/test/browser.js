@@ -553,6 +553,37 @@ test('the tables of SQL are shown, their names are right and go in with a tap', 
   await a.context.close();
 });
 
+test('payments from the bank wait in a list and leave it when added', async () => {
+  const d = new Date().toLocaleDateString('sv');
+  const lines = [`${d} 10:00 | Revolut | Lidl | Paid €4.20`, `${d} 18:30 | Revolut | Lidl | Paid €4.20`, `${d} 09:15 | Fibank | My Fibank | Плащане 12,50 EUR при Пекарна & Ко #1`, `${d} 09:20 | Fibank | My Fibank | <img src=x onerror=alert(1)>`].join('\n');
+  const a = await open({ query: `#pay=${encodeURIComponent(lines)}` });
+  await a.page.waitForSelector('.payments'); await a.page.waitForTimeout(350);
+  assert.equal(await a.page.locator('.payment').count(), 4);
+  assert.equal(new URL(a.page.url()).hash, '');
+  assert.equal(await a.page.locator('.payment img').count(), 0);
+  await a.shot('payments');
+  const pay = (t) => a.page.locator('.payment', { hasText: t }).first();
+  await pay('Lidl').locator('.primary').click();
+  assert.match(await a.text('.entry .amount'), /4\.20/);
+  assert.equal(await a.page.inputValue('[aria-label="Note"]'), 'Lidl');
+  await a.page.click('.entry .side >> nth=1'); await a.page.click('.pick button:has-text("Food")'); await a.page.click('.entry .actions .primary');
+  await a.page.waitForFunction(() => document.querySelectorAll('.payment').length === 3);
+  await pay('Lidl').locator('.primary').click(); // the second time the category is known
+  assert.match(await a.text('.entry .side >> nth=1'), /Food/);
+  await a.page.click('.entry .actions .primary'); await a.page.waitForFunction(() => document.querySelectorAll('.payment').length === 2);
+  await pay('img').locator('button:text-is("Not needed")').click(); await a.page.waitForFunction(() => document.querySelectorAll('.payment').length === 1);
+  await a.page.click('.payments header button');
+  assert.match(await a.text('.new-version'), /1 payment is waiting/);
+  await a.shot('payments-notice');
+  await a.page.evaluate((h) => { location.hash = h; }, `pay=${encodeURIComponent(lines)}`); await a.page.waitForTimeout(400); // the same ones again
+  assert.match(await a.text('.new-version'), /1 payment is waiting/);
+  await a.page.reload(); await a.page.waitForSelector('.coin');
+  await a.page.click('.new-version'); assert.match(await a.text('.payment'), /Пекарна & Ко #1/);
+  await a.page.click('.payments header button');
+  assert.match(await a.text('.coin[aria-label^="Food,"] b'), /€8\.40/);
+  await a.context.close();
+});
+
 test('nothing is wider than a small phone', async () => {
   const context = await browser.newContext({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true, locale: 'en-GB' });
   const a = await open({ query: '?demo', context });
