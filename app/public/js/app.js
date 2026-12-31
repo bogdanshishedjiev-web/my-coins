@@ -52,6 +52,7 @@ function keepUpToDate(app) {
     if (!had || app.newVersion) return; // the very first visit has nothing to replace
     app.newVersion = true;
     app.settingsChanged();
+    if (app.page === 'coins') app.draw();
     const look = async () => {
       const calm = !app.dragging && !app.sync.working && !document.querySelector('dialog[open], .lock') && !document.activeElement?.matches('input, textarea, select');
       if (!calm || app.sync.renewing || (performance.now() > 20000 && document.visibilityState === 'visible')) return;

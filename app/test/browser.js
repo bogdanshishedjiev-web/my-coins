@@ -379,9 +379,11 @@ test('a new version opens by itself, and a mix of old and new files never does',
   await page.reload(); await page.waitForSelector('.coin');
   assert.equal(await version(), before); // the number file was still the old one
   swap.number = newNumber;
-  await page.reload();
+  // The app has been open for a while, so it does not open again by itself. The first page then says it clearly.
+  await page.evaluate(() => { const real = performance.now.bind(performance); performance.now = () => real() + 60000; });
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
   await page.waitForFunction(async () => (await caches.keys()).join() === 'my-coins-later');
-  await page.waitForTimeout(2500); await page.waitForSelector('.coin');
+  await page.click('.new-version'); await page.waitForTimeout(300); await page.waitForSelector('.coin');
   assert.match(await version(), /version 9999/);
   await context.close(); s.close();
 });

@@ -39,6 +39,7 @@ export function coinsPage(app) {
     [['Spent', t.Expense], ['Balance', total.sum], ['Received', t.Income]].map(([l, v]) => h('div', { className: l === 'Balance' ? 'mid' : '' }, h('small', {}, l), h('b', {}, money(v, S.currency, { short: true, whole: true })))));
 
   const notices = [
+    app.newVersion ? button('A new version is ready. Tap here to open it.', () => location.reload(), 'notice new-version') : null,
     (t.missing || total.missing) ? button('Some amounts need an exchange rate. Tap to set it.', app.openSettings, 'notice') : null,
     due.length ? button(`${due.length} planned ${due.length === 1 ? 'record is' : 'records are'} waiting for you`, () => app.go('records'), 'notice') : null,
   ].filter(Boolean);
