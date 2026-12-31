@@ -9,12 +9,23 @@ const extras = (r) => [r.tags.length ? h('span', { className: 'pills' }, r.tags.
 
 const SIGN = { Income: '+', Expense: '−' };
 
-export function recordRow(app, r, { dated = false } = {}) {
+/** Records under one clear heading for each day. `sums`: day to [amount, currency], shown beside the date. */
+export function byDay(app, list, sums = new Map()) {
+  const out = [];
+  let day = null;
+  for (const r of list) {
+    if (r.date !== day) { day = r.date; out.push(h('h2', { className: 'day' }, h('span', {}, dayName(day)), sums.has(day) && h('span', {}, money(...sums.get(day), { sign: true })))); }
+    out.push(recordRow(app, r));
+  }
+  return out;
+}
+
+function recordRow(app, r) {
   const { store } = app, a = store.byId.get(r.from), b = store.byId.get(r.to), type = flow(a, b);
   const main = type === 'Income' ? a : b, other = type === 'Income' ? b : a;
   const right = type === 'Expense' || type === 'Income' ? r[type === 'Income' ? 'toAmount' : 'amount'] : r.amount;
   const cur = (type === 'Income' ? b : a)?.currency;
-  const details = [type === 'Income' ? `to ${other?.name}` : `from ${other?.name}`, dated && dayName(r.date)].filter(Boolean).join(' · ');
+  const details = `${type === 'Income' ? 'to' : 'from'} ${other?.name}`;
   const row = h('button', { type: 'button', className: 'row', onclick: () => { if (!row.swiped) openEntry(app, { record: r }); } },
     main ? disc({ ...main, limit: 0 }, { size: 38 }) : null, h('span', { className: 'what' }, h('b', {}, main?.name ?? '?'), h('small', {}, details), extras(r)),
     h('b', { className: `sum ${type === 'Income' ? 'in' : ''}` }, (SIGN[type] ?? '') + money(right, cur)));
@@ -110,12 +121,7 @@ export function recordsPage(app) {
       const type = flow(store.byId.get(r.from), store.byId.get(r.to));
       if (type === 'Expense' || type === 'Income') perDay.set(r.date, (perDay.get(r.date) ?? 0) + (baseValue(r, store.byId, S) ?? 0) * (type === 'Expense' ? -1 : 1));
     }
-    const out = [];
-    let day = null;
-    for (const r of found.slice(0, s.shown)) {
-      if (r.date !== day) { day = r.date; out.push(h('h2', { className: 'day' }, h('span', {}, dayName(day)), perDay.has(day) && h('span', {}, money(perDay.get(day), S.currency, { sign: true })))); }
-      out.push(recordRow(app, r));
-    }
+    const out = byDay(app, found.slice(0, s.shown), new Map([...perDay].map(([d, v]) => [d, [v, S.currency]])));
     if (found.length > s.shown) out.push(button('Show more', () => { s.shown += 100; fill(); }));
     if (!found.length) out.push(store.all('records').length ? empty('No records match.') : empty('No records yet. On Coins, drag an account onto an expense.', button('Go to Coins', () => app.go('coins'), 'primary')));
     list.replaceChildren(...out);

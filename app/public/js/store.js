@@ -4,6 +4,9 @@ import { CLEAN, cleanSettings, okRecord } from './core.js';
 
 export const TABLES = ['settings', 'coins', 'records', 'repeats', 'queries'];
 
+// "Saved" means written to the disk itself, so a sudden switch-off loses nothing.
+const STRICT = { durability: 'strict' };
+
 export class Store extends EventTarget {
   /** entry: { key, table, id, data, rev, dirty, deleted, synced } */
   constructor(name = 'my-coins') {
@@ -13,6 +16,7 @@ export class Store extends EventTarget {
     this.meta = {};
     this.cache = {};
     this.saving = Promise.resolve();
+    this.turn = 0; // counts the changes made here
   }
 
   async open() {
@@ -33,16 +37,19 @@ export class Store extends EventTarget {
     await this.load();
     if (this.db && 'BroadcastChannel' in globalThis) {
       this.channel = new BroadcastChannel(this.name);
-      this.channel.onmessage = async () => { await this.saving; await this.load(); this.changed(); };
+      this.channel.onmessage = async () => { await this.saving.catch(() => {}); await this.load(); this.changed(); };
     }
     return this;
   }
 
   async load() {
     if (!this.db) return;
+    const turn = this.turn;
     const t = this.db.transaction(['entries', 'meta']);
     const get = (q) => new Promise((ok, fail) => { q.onsuccess = () => ok(q.result); q.onerror = () => fail(q.error); });
     const [entries, keys, values] = await Promise.all([get(t.objectStore('entries').getAll()), get(t.objectStore('meta').getAllKeys()), get(t.objectStore('meta').getAll())]);
+    // Something changed here while reading: what was read is already old, so read again.
+    if (turn !== this.turn) { await this.saving.catch(() => {}); return this.load(); }
     this.entries = new Map(entries.map((e) => [e.key, e]));
     this.meta = Object.fromEntries(keys.map((k, i) => [k, values[i]]));
     this.cache = {};
@@ -89,6 +96,7 @@ export class Store extends EventTarget {
   /** Puts entries in memory and on the device. Used directly by the Sheet sync. */
   async commit(entries, meta) {
     const undo = entries.map((e) => [e.key, this.entries.get(e.key)]), oldMeta = this.meta;
+    this.turn++;
     for (const e of entries) e.drop ? this.entries.delete(e.key) : this.entries.set(e.key, e);
     if (meta) this.meta = Object.fromEntries(Object.entries({ ...this.meta, ...meta }).filter(([, v]) => v !== null));
     this.changed();
@@ -110,7 +118,7 @@ export class Store extends EventTarget {
   persist(entries, meta) {
     if (!this.db) return;
     return new Promise((ok, fail) => {
-      const t = this.db.transaction(['entries', 'meta'], 'readwrite');
+      const t = this.db.transaction(['entries', 'meta'], 'readwrite', STRICT);
       for (const e of entries) e.drop ? t.objectStore('entries').delete(e.key) : t.objectStore('entries').put(e);
       for (const [k, v] of Object.entries(meta ?? {})) v === null ? t.objectStore('meta').delete(k) : t.objectStore('meta').put(v, k);
       t.oncomplete = ok;
@@ -148,7 +156,7 @@ export class Store extends EventTarget {
     this.meta = {};
     if (this.db) {
       await new Promise((ok, fail) => {
-        const t = this.db.transaction(['entries', 'meta'], 'readwrite');
+        const t = this.db.transaction(['entries', 'meta'], 'readwrite', STRICT);
         t.objectStore('entries').clear();
         t.objectStore('meta').clear();
         t.oncomplete = ok;

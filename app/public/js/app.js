@@ -9,6 +9,8 @@ import { queriesPage } from './queries.js';
 import { openSettings } from './settings.js';
 import { Runner } from './query.js';
 import { AutoSync } from './autosync.js';
+import { comeBack } from './google.js';
+import { reopenEntry } from './entry.js';
 import { lock } from './lock.js';
 import { demoData } from './demo.js';
 
@@ -20,7 +22,7 @@ const app = {
   settingsChanged() {},
   openSettings: () => openSettings(app),
   go(page) { app.page = page; app.draw(); scrollTo(0, 0); },
-  unlocked() { app.draw(); },
+  unlocked() { app.draw(); reopenEntry(app); },
   syncChip() {
     if (app.demo) return h('span', { className: 'chip-note' }, 'Made-up data');
     const s = app.sync.state();
@@ -52,7 +54,7 @@ function keepUpToDate(app) {
     app.settingsChanged();
     const look = async () => {
       const calm = !app.dragging && !app.sync.working && !document.querySelector('dialog[open], .lock') && !document.activeElement?.matches('input, textarea, select');
-      if (!calm || (performance.now() > 20000 && document.visibilityState === 'visible')) return;
+      if (!calm || app.sync.renewing || (performance.now() > 20000 && document.visibilityState === 'visible')) return;
       clearInterval(timer);
       await app.store.saving.catch(() => {});
       location.reload();
@@ -62,7 +64,23 @@ function keepUpToDate(app) {
   });
 }
 
+/**
+ * May the page leave for a moment to renew Google's permission? Right after opening or coming back, while nothing
+ * was touched yet, or when nobody has touched it for a while. Only from the first page, so no place is lost.
+ */
+function watchCalm(app) {
+  let touched = -1, shown = 0;
+  for (const type of ['pointerdown', 'keydown', 'wheel']) addEventListener(type, () => { touched = performance.now(); }, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') shown = performance.now(); });
+  return () => {
+    if (document.visibilityState !== 'visible' || app.dragging || app.newVersion || app.page !== 'coins') return false;
+    if (document.querySelector('dialog[open]:not(.lock)') || document.activeElement?.matches('input, textarea, select')) return false;
+    return touched < shown || performance.now() - touched > 20000;
+  };
+}
+
 async function start() {
+  comeBack();
   app.store = await new Store(app.demo ? 'my-coins-demo' : 'my-coins').open();
   const { store } = app;
   if (!store.coins.length && !store.meta.started) {
@@ -72,7 +90,7 @@ async function start() {
     await store.setMeta({ started: true });
   }
   app.runner = new Runner(store);
-  app.sync = new AutoSync(store, app.demo);
+  app.sync = new AutoSync(store, app.demo, watchCalm(app));
   document.getElementById('tabs').append(...Object.entries(PAGES).map(([k, [label, pic]]) => h('button', { type: 'button', 'data-page': k, onclick: () => app.go(k) }, icon(pic), label)));
 
   let queued = false;
@@ -85,6 +103,7 @@ async function start() {
 
   if (!app.demo) {
     lock(app);
+    if (!document.querySelector('.lock')) reopenEntry(app);
     let left = 0;
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') left = Date.now();

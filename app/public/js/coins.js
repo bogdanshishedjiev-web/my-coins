@@ -3,7 +3,7 @@ import { h, button, panel, field, select, toast, attempt, disc, iconButton, ask 
 import { icon, ICONS } from './icons.js';
 import { KINDS, KIND_NAMES, PALETTE, flow, money, balances, turnover, totals, totalBalance, within, period, periodName, shiftPeriod, today, iso, planned, uid, typedCents, isCurrency, cleanCoin } from './core.js';
 import { openEntry } from './entry.js';
-import { recordRow } from './records.js';
+import { byDay } from './records.js';
 
 const ONE = { income: 'income source', account: 'account', expense: 'expense category', goal: 'savings goal', debt: 'debt' };
 const CURRENCIES = ['EUR', 'USD', 'GBP', 'BGN', 'CHF', 'RON', 'TRY', 'RSD', 'PLN', 'CZK', 'HUF', 'SEK', 'NOK', 'DKK', 'UAH', 'RUB', 'JPY', 'CAD', 'AUD'];
@@ -269,7 +269,7 @@ export function openCoin(app, id) {
       h('div', { className: 'coin-head' }, disc(c, { value: v, size: 72 }), h('div', {}, h('b', { className: 'big' }, money(c.kind === 'debt' ? Math.abs(v) : v, c.currency)), h('small', {}, note))),
       h('div', { className: 'actions' }, button('Edit', () => editCoin(app, c, p)), button('Add record', () => openEntry(app, c.kind === 'expense' || c.kind === 'goal' || c.kind === 'debt' ? { from: first?.id, to: id } : { from: id, to: c.kind === 'income' ? first?.id : undefined }), 'primary')),
       !held && h('div', { className: 'nav' }, !whole && iconButton('left', 'Earlier', () => { now = shiftPeriod('month', now, -1, store.settings.monthStart); p.draw(); }), h('b', {}, whole ? 'All time' : periodName('month', now)), !whole && iconButton('right', 'Later', () => { now = shiftPeriod('month', now, 1, store.settings.monthStart); p.draw(); }), button(whole ? 'By month' : 'All time', () => { whole = !whole; p.draw(); }, 'link')),
-      h('div', { className: 'list' }, list.slice(0, shown).map((r) => recordRow(app, r, { dated: true }))),
+      h('div', { className: 'list' }, byDay(app, list.slice(0, shown))),
       !list.length && h('p', { className: 'hint center' }, 'No records here yet.'),
       list.length > shown && button('Show more', () => { shown += 60; p.draw(); }),
     ];

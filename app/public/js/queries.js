@@ -6,6 +6,24 @@ import { toCsv } from './csv.js';
 
 const MONEY = /^(amount|total|average|largest|balance|limit_amount|sum\(amount\)|avg\(amount\)|max\(amount\)|min\(amount\))$/i;
 
+const SCHEME = [
+  ['records', 'One row for each transaction', [['id', 'number of the record'], ['date', '2026-12-31'], ['year', '2026'], ['month', '2026-12'], ['weekday', DAYS[0]], ['type', TYPES.join(', ')], ['category', 'name of the category'], ['account', 'name of the account'], ['from_coin', 'where the money left'], ['to_coin', 'where it arrived'], ['amount', 'in CUR'], ['original_amount', 'in its own currency'], ['original_currency', 'EUR, BGN, …'], ['tags', 'all its tags, in one text'], ['note', 'your note']]],
+  ['record_tags', 'One row for each tag of a record', [['record_id', '= records.id'], ['tag', 'the tag, without #']]],
+  ['coins', 'Your accounts and categories', [['name', '= records.category or records.account'], ['kind', 'account, income, expense, goal, debt'], ['currency', 'EUR, BGN, …'], ['balance', 'money in it now'], ['limit_amount', 'monthly limit or goal'], ['hidden', '1 = hidden, 0 = shown']]],
+];
+
+/** The tables with their attributes. A tap on a name puts it into the SQL text. */
+function openTables(store, put) {
+  const add = (word) => () => { put(word); toast(`${word} is in your SQL now.`); };
+  panel('Tables', () => [
+    h('p', {}, 'Tap a name to put it into your SQL.'),
+    SCHEME.map(([name, what, columns]) => h('section', { className: 'scheme' },
+      h('button', { type: 'button', className: 'head', onclick: add(name) }, h('b', {}, name), h('small', {}, what)),
+      columns.map(([c, hint]) => h('button', { type: 'button', onclick: add(c) }, h('b', {}, c), h('small', {}, hint.replace('CUR', store.settings.currency)))))),
+    h('p', { className: 'hint' }, 'This is a copy of your records, so nothing you type in SQL can change them.'),
+  ], { cls: 'tables' });
+}
+
 export function queriesPage(app) {
   const { store } = app;
   const s = (app.view.queries ??= { tab: 'filter', filter: { rules: [{ field: 'type', op: 'in', value: ['Expense'] }], group: 'category', measure: 'SUM(amount)' }, sql: null, out: null, error: '', name: '', id: null });
@@ -76,12 +94,10 @@ export function queriesPage(app) {
         h('details', { className: 'sql' }, h('summary', {}, 'The same question in SQL'), h('pre', {}, toSql(f)), button('Edit as SQL', () => { s.sql = toSql(f); s.id = null; s.name = ''; go('sql'); }, 'link')));
     } else if (s.tab === 'sql') {
       const area = h('textarea', { rows: 8, spellcheck: false, autocapitalize: 'off', 'aria-label': 'SQL', id: 'sql', value: sql(), oninput: () => { s.sql = area.value; }, onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) run(); } });
-      box.replaceChildren(area, h('div', { className: 'actions' }, button('Run', run, 'primary')),
-        h('details', { className: 'sql' }, h('summary', {}, 'What you can ask about'),
-          h('p', {}, h('b', {}, 'records'), ': id, date, year, month, weekday, type, category, account, from_coin, to_coin, amount, original_amount, original_currency, tags, note'),
-          h('p', {}, h('b', {}, 'record_tags'), ': record_id, tag'),
-          h('p', {}, h('b', {}, 'coins'), ': name, kind, currency, balance, limit_amount, hidden'),
-          h('p', {}, `"amount" is in ${store.settings.currency}. A month looks like 2026-12. This is a copy of your records, so nothing you type here can change them.`)));
+      box.replaceChildren(area, h('div', { className: 'actions' }, button('Tables', () => openTables(store, (word) => {
+        area.setRangeText(word, area.selectionStart, area.selectionEnd, 'end');
+        s.sql = area.value;
+      })), button('Run', run, 'primary')));
     } else {
       const list = [...store.all('queries')].sort((a, b) => a.name.localeCompare(b.name));
       box.replaceChildren(list.length ? h('div', { className: 'card' }, list.map((q) => h('div', { className: 'saved' }, h('button', { type: 'button', onclick: () => open(q) }, h('b', {}, q.name), h('small', {}, q.sql ? 'SQL' : 'Filter')), iconButton('close', `Delete ${q.name}`, async () => {

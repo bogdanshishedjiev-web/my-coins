@@ -2,7 +2,7 @@
 import { h, button, chips, disc, iconButton, empty, panel, field } from './ui.js';
 import { icon } from './icons.js';
 import { flow, money, period, periodName, shiftPeriod, within, today, totals, baseValue, isDate, toDate } from './core.js';
-import { recordRow } from './records.js';
+import { byDay } from './records.js';
 
 const COUNT = { week: 8, month: 12, year: 5 };
 
@@ -52,7 +52,7 @@ function detail(app, title, list) {
   const ids = new Set(list.map((r) => r.id));
   const p = panel(title, () => {
     const now = app.store.all('records').filter((r) => ids.has(r.id)).sort((a, b) => b.date.localeCompare(a.date));
-    return [h('div', { className: 'list' }, now.slice(0, shown).map((r) => recordRow(app, r, { dated: true }))), now.length > shown && button('Show more', () => { shown += 100; p.draw(); })];
+    return [h('div', { className: 'list' }, byDay(app, now.slice(0, shown))), now.length > shown && button('Show more', () => { shown += 100; p.draw(); })];
   });
   const redraw = () => p.refresh();
   app.store.addEventListener('change', redraw);

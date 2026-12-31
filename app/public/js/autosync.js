@@ -1,12 +1,13 @@
 // Decides when to talk to the Google Sheet, and what to tell the person about it.
 import { SheetSync } from './sheet.js';
-import { signIn, signedIn, canConnect, prepare, NeedsSignIn } from './google.js';
+import { signIn, signedIn, canConnect, prepare, canRenew, renew, noteAccount, NeedsSignIn } from './google.js';
 import { toast, ask } from './ui.js';
 
 export class AutoSync extends EventTarget {
-  constructor(store, demo) {
+  constructor(store, demo, calm = () => false) {
     super();
     this.store = store;
+    this.calm = calm;
     this.on = !demo && canConnect();
     this.sheet = new SheetSync(store);
     this.error = '';
@@ -17,15 +18,30 @@ export class AutoSync extends EventTarget {
     addEventListener('online', () => this.soon(0));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.soon(0); else if (store.waiting) this.go(); });
     if (store.meta.sheetId) { if (!signedIn()) prepare().catch(() => {}); this.soon(0); }
+    this.renew();
+    setInterval(() => this.renew(), 5000);
   }
+  /** Renews Google's permission without a tap, only while nobody is busy in the app. */
+  async renew() {
+    if (this.renewing || this.working || !this.store.meta.sheetId || !canRenew() || !this.calm()) return;
+    this.renewing = true;
+    this.tell();
+    const ready = async () => { await this.store.saving.catch(() => {}); return !this.working && this.calm(); };
+    const left = await renew(ready).catch(() => false);
+    if (left) await new Promise((ok) => setTimeout(ok, 15000)); // the page is on its way to Google
+    this.renewing = false;
+    this.tell();
+  }
+
   get problems() { return this.sheet.problems; }
 
   state() {
     const n = this.store.waiting, wait = n ? ` ${n} ${n === 1 ? 'change is' : 'changes are'} waiting.` : '';
     if (!this.on || !this.store.meta.sheetId) return { kind: 'off', text: '' };
     if (this.working) return { kind: 'busy', text: 'Saving to your Sheet…' };
+    if (!navigator.onLine) return { kind: 'wait', text: `No internet. Everything is kept on this device.${wait}` };
+    if (this.renewing && !signedIn()) return { kind: 'busy', text: 'Connecting to Google…' };
     if (!signedIn()) return { kind: 'tap', text: `Tap to reconnect to Google.${wait}` };
-    if (!navigator.onLine) return { kind: 'wait', text: `No internet.${wait}` };
     if (this.error) return { kind: 'bad', text: `${this.error}${wait}` };
     return n ? { kind: 'wait', text: wait.trim() } : { kind: 'ok', text: 'Everything is in your Sheet.' };
   }
@@ -48,6 +64,7 @@ export class AutoSync extends EventTarget {
       await this.sheet.sync(options);
       this.error = '';
       this.tries = 0;
+      noteAccount().catch(() => {});
     } catch (e) {
       if (e.lost) this.lost = e.lost;
       if (!(e instanceof NeedsSignIn)) {

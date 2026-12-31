@@ -306,7 +306,7 @@ test('two devices share one Sheet, with sign-in, offline and expiry', async (err
   const g = new FakeGoogle(), rows = async (n) => { for (let i = 0; i < 80 && g.tab('Records').rows.length !== n; i++) await new Promise((ok) => setTimeout(ok, 100)); assert.equal(g.tab('Records').rows.length, n); };
   let expired = false;
   const setup = async (page) => {
-    await page.route('**/config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: "export const GOOGLE_CLIENT_ID = 'test';" }));
+    await page.route('**/config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: "export const GOOGLE_CLIENT_ID = 'test', GOOGLE_RETURN = '';" }));
     await page.route('https://accounts.google.com/**', (r) => r.fulfill({ contentType: 'text/javascript', body: "window.google={accounts:{oauth2:{initTokenClient:(o)=>({requestAccessToken(){setTimeout(()=>o.callback({access_token:'t',expires_in:'3599',scope:o.scope}),20)}}),hasGrantedAllScopes:()=>true}}};" }));
     await page.route(/googleapis\.com/, async (r) => {
       const q = r.request();
@@ -438,6 +438,116 @@ test('tags and notes: add, find, rename, delete', async () => {
   await a.page.tap('.tag-row:has-text("#kids")');
   await a.page.tap('.small .danger'); await a.page.click('.small .danger:text-is("Delete") >> nth=-1');
   await a.page.waitForFunction(() => document.querySelectorAll('.tag-row').length === 1);
+  await a.context.close();
+});
+
+test('what is being typed survives closing the app, and a wrong tap', async () => {
+  const a = await open(), field = () => a.page.locator('.entry .amount').first().innerText();
+  await a.finger(await a.disc('Bank card'), await a.disc('Food'));
+  await a.keys('24,5'); await a.page.fill('[aria-label="Note"]', 'half done');
+  await a.context.setOffline(true); await a.page.close({ runBeforeUnload: false });
+  await a.context.setOffline(false);
+  const b = await open({ context: a.context });
+  await b.page.waitForSelector('.entry');
+  assert.match(await b.text('.entry .amount'), /24\.5/);
+  assert.equal(await b.page.inputValue('[aria-label="Note"]'), 'half done');
+  await b.page.click('.entry header button'); // closed by mistake
+  await b.page.click('.toast button:text-is("Bring it back")');
+  assert.match(await b.text('.entry .amount'), /24\.5/);
+  await b.page.click('.entry .actions .primary'); await b.page.waitForSelector('.entry', { state: 'detached' });
+  await b.page.reload(); await b.page.waitForSelector('.coin'); await b.page.waitForTimeout(300);
+  assert.equal(await b.page.locator('.entry').count(), 0);
+  assert.match(await b.text('.coin[aria-label^="Food,"] b'), /€24\.50/);
+  await a.context.close();
+});
+
+test('all tags can be chosen, and each day has a clear heading in one category', async () => {
+  const a = await open();
+  await a.page.evaluate(() => new Promise((ok) => { const q = indexedDB.open('my-coins'); q.onsuccess = () => { const t = q.result.transaction('entries', 'readwrite'), s = t.objectStore('entries'), g = s.getAll();
+    g.onsuccess = () => { const id = (n) => g.result.find((e) => e.data?.name === n).id; for (let i = 0; i < 30; i++) s.put({ key: `records/t${i}`, table: 'records', id: `t${i}`, rev: 1, dirty: true, deleted: false, synced: false, data: { id: `t${i}`, date: `2025-03-${String(1 + (i >> 1)).padStart(2, '0')}`, from: id('Bank card'), to: id('Food'), amount: 100, toAmount: 100, tags: [`tag${String(i).padStart(2, '0')}`], note: '' } }); }; t.oncomplete = ok; }; }));
+  await a.page.reload(); await a.page.waitForSelector('.coin');
+  await a.finger(await a.disc('Bank card'), await a.disc('Food')); await a.keys('5');
+  await a.page.tap('.every-tag');
+  assert.equal(await a.page.locator('.tag-pick button').count(), 30);
+  await a.shot('all-tags');
+  await a.page.tap('.tag-pick button:has-text("#tag00")');
+  await a.page.fill('[aria-label="Find or type a tag"]', 'garden');
+  await a.page.tap('.tag-pick .new');
+  await a.page.tap('.all-tags .actions .primary'); await a.page.waitForSelector('.all-tags', { state: 'detached' });
+  assert.deepEqual((await a.page.locator('.entry .chip[aria-pressed=true]').allInnerTexts()).filter((x) => x[0] === '#').sort(), ['#garden', '#tag00']);
+  await a.shot('entry-all-tags');
+  await a.page.tap('.entry .actions .primary'); await a.page.waitForSelector('.entry', { state: 'detached' });
+  await a.page.tap('.coin[aria-label^="Food,"]'); await a.page.click('.panel .link:text-is("All time")');
+  assert.equal(await a.page.locator('.panel .day').first().innerText().then((x) => x.split('\n')[0]), 'Today');
+  assert.match(await a.page.locator('.panel .day').nth(1).innerText(), /15 Mar 2025/);
+  await a.shot('category-days');
+  await a.context.close();
+});
+
+test('renews the connection to Google by itself, never in a circle', async (errors) => {
+  const g = new FakeGoogle(), asked = [];
+  let answer = 'yes';
+  const setup = async (page) => {
+    await page.route('**/config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: `export const GOOGLE_CLIENT_ID = 'test', GOOGLE_RETURN = '${URL_}';` }));
+    await page.route('https://accounts.google.com/gsi/**', (r) => r.fulfill({ contentType: 'text/javascript', body: "window.google={accounts:{oauth2:{initTokenClient:(o)=>({requestAccessToken(){setTimeout(()=>o.callback({access_token:'t',expires_in:'3599',scope:o.scope}),20)}}),hasGrantedAllScopes:()=>true}}};" }));
+    await page.route('https://accounts.google.com/o/oauth2/**', (r) => {
+      const q = new URL(r.request().url()).searchParams;
+      asked.push(q);
+      const back = answer === 'yes' ? { access_token: 'new', expires_in: '3599', scope: q.get('scope'), state: q.get('state') } : { error: 'interaction_required', state: q.get('state') };
+      return r.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(`${q.get('redirect_uri')}#${new URLSearchParams(back)}`)})</script>` });
+    });
+    await page.route(/^https:\/\/\w+\.googleapis\.com/, async (r) => { const q = r.request(); try { await r.fulfill({ json: q.url().includes('/about') ? { user: { emailAddress: 'someone@example.com' } } : await g.request(q.url(), q.postDataJSON(), q.method()), headers: { 'access-control-allow-origin': '*' } }); } catch (e) { errors.push(`fake google: ${e.message}`); await r.abort(); } });
+  };
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true, serviceWorkers: 'block', locale: 'en-GB' });
+  const a = await open({ setup, context }), old = () => a.page.evaluate(() => { const t = JSON.parse(localStorage['my-coins-google']); localStorage['my-coins-google'] = JSON.stringify({ ...t, until: 1 }); });
+  await a.page.click('[aria-label=Settings]'); await a.page.click('button:has-text("Connect to Google")');
+  await a.page.waitForSelector('text=Everything is in your Sheet'); await a.page.click('.panel header button');
+  await a.page.waitForFunction(() => localStorage['my-coins-google-who']);
+  // The hour is over and a record waits. Opening the app is enough.
+  await old();
+  await a.finger(await a.disc('Bank card'), await a.disc('Food')); await a.keys('12'); await a.page.click('.entry .actions .primary');
+  await a.page.waitForSelector('text=€12.00 saved on this device');
+  assert.equal(asked.length, 0); // not while someone is busy
+  await a.page.reload(); await a.page.waitForSelector('.cloud.ok');
+  assert.equal(g.tab('Records').rows.length, 2);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].get('prompt'), 'none'); assert.equal(asked[0].get('login_hint'), 'someone@example.com');
+  assert.equal(new URL(a.page.url()).hash, '');
+  // Google wants a tap: the app stays, and does not go back again and again.
+  answer = 'no'; await old();
+  await a.page.reload(); await a.page.waitForSelector('.cloud.tap');
+  await a.page.waitForFunction(() => JSON.parse(localStorage['my-coins-google-try'] ?? '{}').next > Date.now() + 3600000);
+  await a.page.reload(); await a.page.waitForSelector('.cloud.tap'); await a.page.waitForTimeout(6000);
+  assert.equal(asked.length, 2);
+  await a.page.click('.cloud.tap'); await a.page.waitForSelector('.cloud.ok');
+  // An answer nobody asked for is thrown away.
+  await a.page.goto('about:blank'); await a.page.goto(`${URL_}#access_token=bad&expires_in=3599&scope=x&state=y`); await a.page.waitForSelector('.coin');
+  assert.equal(await a.page.evaluate(() => JSON.parse(localStorage['my-coins-google']).token), 't');
+  // The network is on but nothing answers: the app stays open.
+  answer = 'yes'; await old();
+  await a.page.route('https://accounts.google.com/gsi/**', (r) => r.abort());
+  await a.page.reload(); await a.page.waitForSelector('.cloud.tap'); await a.page.waitForTimeout(500);
+  assert.equal(asked.length, 2); assert.equal(await a.page.locator('.coin').count() > 0, true);
+  errors.splice(0, errors.length, ...errors.filter((e) => !/ERR_FAILED/.test(e)));
+  await context.close();
+});
+
+test('the tables of SQL are shown, their names are right and go in with a tap', async () => {
+  const a = await open({ query: '?demo' });
+  await a.tab('queries'); await a.page.click('.chip:text-is("SQL")');
+  await a.page.click('.actions button:text-is("Tables")'); await a.page.waitForTimeout(400); await a.shot('scheme');
+  const scheme = await a.page.locator('.scheme').evaluateAll((l) => l.map((x) => [...x.querySelectorAll('b')].map((b) => b.textContent)));
+  await a.page.fill('#sql', '').catch(() => {});
+  await a.page.click('.scheme button:has(b:text-is("weekday"))');
+  assert.match(await a.page.inputValue('#sql'), /weekday/);
+  await a.page.click('.panel header button');
+  for (const [table, ...columns] of scheme) {
+    await a.page.fill('#sql', `SELECT ${columns.map((c) => `"${table}"."${c}"`).join(', ')}, 'done' AS last_one FROM ${table} LIMIT 1`); await a.page.click('.actions .primary');
+    await a.page.waitForSelector('th:text-is("last one")');
+    assert.equal(await a.page.locator('th').count(), columns.length + 1);
+    await a.page.fill('#sql', `SELECT * FROM ${table} LIMIT 1`); await a.page.click('.actions .primary');
+    await a.page.waitForFunction((n) => document.querySelectorAll('th').length === n, columns.length);
+  }
   await a.context.close();
 });
 
