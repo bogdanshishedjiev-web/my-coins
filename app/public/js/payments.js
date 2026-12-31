@@ -27,7 +27,7 @@ export function readPayment(line, date = today()) {
 
 const waiting = (store) => store.meta.payments ?? [];
 
-/** Takes new payments from the address: #pay= and one line for each. The same one never comes in twice. */
+/** Takes new payments from the address: #pay= and one line for each, or ;;; between them, because some apps drop line ends. The same one never comes in twice. */
 export async function takePayments(app) {
   const m = location.hash.match(/^#pay=([\s\S]*)$/);
   if (!m || app.demo) return;
@@ -35,9 +35,9 @@ export async function takePayments(app) {
   let text = m[1];
   try { text = decodeURIComponent(text.replace(/\+/g, ' ')); } catch { /* it was not encoded */ }
   const { store } = app, known = new Set([...waiting(store).map((p) => p.id), ...(store.meta.paid ?? [])]), fresh = [];
-  for (const line of text.slice(0, 40000).split(/\r?\n/).filter((l) => l.trim()).slice(0, 100)) {
+  for (const line of text.slice(0, 40000).split(/\r?\n|;;;/).filter((l) => l.trim()).slice(0, 100)) {
     // "2026-12-31 14:05 |" in front tells when it came, so two equal coffees on one day are two payments.
-    const when = line.match(/^\s*(\d{4}-\d\d-\d\d)([ T]\d\d:\d\d(?::\d\d)?)?\s*\|/), date = when && isDate(when[1]) ? when[1] : today();
+    const when = line.match(/^\s*(\d{4})-(\d\d?)-(\d\d?)(?:[ T][\d:.]+)?\s*\|/), day = when && `${when[1]}-${when[2].padStart(2, '0')}-${when[3].padStart(2, '0')}`, date = day && isDate(day) ? day : today();
     const p = { id: line.replace(/\s+/g, ' ').trim().slice(0, 400), ...readPayment(when ? line.slice(when[0].length) : line, date) };
     if (known.has(p.id)) continue;
     known.add(p.id);
