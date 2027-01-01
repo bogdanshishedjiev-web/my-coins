@@ -36,7 +36,7 @@ export async function takePayments(app) {
   try { text = decodeURIComponent(text.replace(/\+/g, ' ')); } catch { /* it was not encoded */ }
   const { store } = app, known = new Set([...waiting(store).map((p) => p.id), ...(store.meta.paid ?? [])]), fresh = [];
   text = text.replace(/[{[]l?v=\w+[}\]]/g, ''); // the name of an empty variable, which MacroDroid may leave as written
-  for (const line of text.slice(0, 40000).split(/\r?\n|;;;/).filter((l) => l.trim()).slice(0, 100)) {
+  for (const line of text.slice(-60000).split(/\r?\n|;;;/).filter((l) => l.trim()).slice(-200)) {
     // "2026-12-31 14:05 |" in front tells when it came, so two equal coffees on one day are two payments.
     const when = line.match(/^\s*(\d{4})-(\d\d?)-(\d\d?)(?:[ T][\d:.]+)?\s*\|/), day = when && `${when[1]}-${when[2].padStart(2, '0')}-${when[3].padStart(2, '0')}`, date = day && isDate(day) ? day : today();
     const p = { id: line.replace(/\s+/g, ' ').trim().slice(0, 400), ...readPayment(when ? line.slice(when[0].length) : line, date) };
@@ -52,7 +52,7 @@ export async function settlePayment(store, id, entry) {
   const p = waiting(store).find((x) => x.id === id);
   if (!p) return;
   const banks = entry && p.bank ? { ...store.meta.banks, [p.bank]: entry.from } : store.meta.banks;
-  await store.setMeta({ payments: waiting(store).filter((x) => x.id !== id), paid: [...(store.meta.paid ?? []), id].slice(-500), ...(banks && { banks }) });
+  await store.setMeta({ payments: waiting(store).filter((x) => x.id !== id), paid: [...(store.meta.paid ?? []), id].slice(-1000), ...(banks && { banks }) });
 }
 
 /** What is likely: the account used for this bank before, and the category used for this place before. */
