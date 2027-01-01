@@ -555,7 +555,7 @@ test('the tables of SQL are shown, their names are right and go in with a tap', 
 
 test('payments from the bank wait in a list and leave it when added', async () => {
   const d = new Date().toLocaleDateString('sv');
-  const lines = [`${d} 10:00 | Revolut | Lidl | Paid €4.20`, `${d} 18:30 | Revolut | Lidl | Paid €4.20`, `${d} 09:15 | Fibank | My Fibank | Плащане 12,50 EUR при Пекарна & Ко #1`, `${d} 09:20 | Fibank | My Fibank | <img src=x onerror=alert(1)>`].join(';;;');
+  const lines = [`{v=payments}${d} 10:00 | Revolut | Lidl | Paid €4.20`, `${d} 18:30 | Revolut | Lidl | Paid €4.20`, `${d} 09:15 | Fibank | My Fibank | Плащане 12,50 EUR при Пекарна & Ко #1`, `${d} 09:20 | Fibank | My Fibank | <img src=x onerror=alert(1)>`].join(';;;');
   const a = await open({ query: `#pay=${encodeURIComponent(lines)}` });
   await a.page.waitForSelector('.payments'); await a.page.waitForTimeout(350);
   assert.equal(await a.page.locator('.payment').count(), 4);

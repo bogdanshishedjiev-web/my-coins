@@ -35,6 +35,7 @@ export async function takePayments(app) {
   let text = m[1];
   try { text = decodeURIComponent(text.replace(/\+/g, ' ')); } catch { /* it was not encoded */ }
   const { store } = app, known = new Set([...waiting(store).map((p) => p.id), ...(store.meta.paid ?? [])]), fresh = [];
+  text = text.replace(/[{[]l?v=\w+[}\]]/g, ''); // the name of an empty variable, which MacroDroid may leave as written
   for (const line of text.slice(0, 40000).split(/\r?\n|;;;/).filter((l) => l.trim()).slice(0, 100)) {
     // "2026-12-31 14:05 |" in front tells when it came, so two equal coffees on one day are two payments.
     const when = line.match(/^\s*(\d{4})-(\d\d?)-(\d\d?)(?:[ T][\d:.]+)?\s*\|/), day = when && `${when[1]}-${when[2].padStart(2, '0')}-${when[3].padStart(2, '0')}`, date = day && isDate(day) ? day : today();
