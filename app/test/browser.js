@@ -558,10 +558,11 @@ test('payments from the bank wait in a list and leave it when added', async () =
   const lines = [`{v=payments}${d} 10:00 | Revolut | Lidl | Paid €4.20`, `${d} 18:30 | Revolut | Lidl | Paid €4.20`, `${d} 09:15 | Fibank | My Fibank | Плащане 12,50 EUR при Пекарна & Ко #1`, `${d} 09:20 | Fibank | My Fibank | <img src=x onerror=alert(1)>`].join(';;;');
   const a = await open({ query: `#pay=${encodeURIComponent(lines)}` });
   await a.page.waitForSelector('.payments'); await a.page.waitForTimeout(350);
-  assert.equal(await a.page.locator('.payment').count(), 4);
+  assert.equal(await a.page.locator('.payment').count(), 3);
   assert.equal(new URL(a.page.url()).hash, '');
   assert.equal(await a.page.locator('.payment img').count(), 0);
   await a.shot('payments');
+  await a.page.click('.payments .every-tag'); assert.equal(await a.page.locator('.payment').count(), 4); assert.equal(await a.page.locator('.payment img').count(), 0);
   const pay = (t) => a.page.locator('.payment', { hasText: t }).first();
   await pay('Lidl').locator('.primary').click();
   assert.match(await a.text('.entry .amount'), /4\.20/);
@@ -581,6 +582,20 @@ test('payments from the bank wait in a list and leave it when added', async () =
   await a.page.click('.new-version'); assert.match(await a.text('.payment'), /Пекарна & Ко #1/);
   await a.page.click('.payments header button');
   assert.match(await a.text('.coin[aria-label^="Food,"] b'), /€8\.40/);
+  await a.context.close();
+});
+
+test('money from the bank that comes in is added as income', async () => {
+  const d = new Date().toLocaleDateString('sv');
+  const a = await open({ query: `#pay=${encodeURIComponent(`${d} 10:00 | Revolut | Anna | Anna sent you €25;;;${d} 11:00 | Revolut | Ivan | Transfer €30`)}` });
+  await a.page.waitForSelector('.payments'); await a.page.waitForTimeout(350); await a.shot('payments-income');
+  const pay = (t) => a.page.locator('.payment', { hasText: t });
+  for (const [who, press] of [['Anna', '.primary'], ['Ivan', '.swap']]) {
+    await pay(who).locator(press).click(); await a.page.click('.entry .side >> nth=0'); await a.page.click('.pick button:has-text("Salary")');
+    await a.page.click('.entry .actions .primary'); await pay(who).waitFor({ state: 'detached' });
+  }
+  const got = await a.page.evaluate(() => new Promise((ok) => setTimeout(() => ok(document.querySelector('#app, main, body').innerText), 400)));
+  assert.match(got, /Received\s*€55/i);
   await a.context.close();
 });
 

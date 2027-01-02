@@ -49,6 +49,8 @@ export function openEntry(app, { from, to, record, plan, draft }) {
     s.toAmount = v ? plain(v) : '';
   }
 
+  if (s.payment && !s.toAmount) suggest();
+
   function press(k) {
     let v = s.fresh && k !== 'back' ? '' : s[s.active];
     s.fresh = false;
