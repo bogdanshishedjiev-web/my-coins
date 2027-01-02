@@ -33,7 +33,8 @@ export function readPayment(line, date = today()) {
   const place = income ? who || (name && !MONEY.test(name) && !MONEY_IN.test(name) ? name : '') : at && (address || !MONEY.test(at)) ? at : name && !MONEY.test(name) ? name : '';
   // The card, the account number and the money left in the account are nobody's business here.
   const shown = words.replace(/\.?\s*(?:Разполагаема|Наличност|Салдо).*$/iu, '').replace(/\b[A-Z]{2}\d\d[A-Z\d* ]{8,}\d\b/g, '…').replace(/\s*(?:от|с)?\s*карта\s*[*\d]+/giu, '');
-  return { bank: bank.slice(0, 40), text: shown.slice(0, 300), amount, currency: SIGNS[sign] ?? sign, place: place.slice(0, 60), date, income, other: NO_PAYMENT.test(words) || !income && (!amount || OFFER.test(words)) };
+  const card = words.match(/карта\s*\**(\d{4})(?!\d)|(?:card|ending)\D{0,12}(\d{4})(?!\d)/iu);
+  return { bank: bank.slice(0, 40), card: card ? card[1] ?? card[2] : '', text: shown.slice(0, 300), amount, currency: SIGNS[sign] ?? sign, place: place.slice(0, 60), date, income, other: NO_PAYMENT.test(words) || !income && (!amount || OFFER.test(words)) };
 }
 
 /** "2026-12-31 14:05 |" in front tells when it came, so two equal coffees on one day are two payments. */
@@ -65,19 +66,24 @@ export async function takePayments(app) {
   if (fresh.length && await attempt(() => store.setMeta({ payments: [...kept(store), ...fresh] }))) openPayments(app);
 }
 
+/** One bank can have several cards, each with its own account. Only a short mark made from the digits is kept, not the digits. */
+const cardKey = (p) => p.card && `${p.bank}#${[...p.card + p.bank].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7)}`;
+
 /** Takes a payment off the list, and remembers it so that it can't come back. */
 export async function settlePayment(store, id, entry) {
   const p = all(store).find((x) => x.id === id);
   if (!p) return;
   const own = entry ? [entry.from, entry.to].filter((x) => store.byId.get(x)?.kind === 'account') : []; // a transfer has two, and doesn't tell which
-  const banks = p.bank && own.length === 1 ? { ...store.meta.banks, [p.bank]: own[0] } : store.meta.banks;
+  const banks = p.bank && own.length === 1 ? { ...store.meta.banks, [p.bank]: own[0], ...(p.card && { [cardKey(p)]: own[0] }) } : store.meta.banks;
   await store.setMeta({ payments: kept(store).filter((x) => x.id !== id), paid: [...(store.meta.paid ?? []), id].slice(-1000), ...(banks && { banks }) });
 }
 
 /** What is likely: the account used for this bank before, and the category used for this place before. */
 function start(store, p, income) {
   const accounts = store.coins.filter((c) => c.kind === 'account' && !c.hidden), bank = p.bank.toLowerCase().replace(/^my /, '');
-  const own = accounts.find((c) => c.id === store.meta.banks?.[p.bank]) ?? (bank && accounts.find((c) => c.name.toLowerCase().includes(bank))) ?? accounts[0];
+  const known = (key) => key && accounts.find((c) => c.id === store.meta.banks?.[key]);
+  // An account that isn't known stays empty, because a wrong one is easy to overlook.
+  const own = known(cardKey(p)) || known(p.bank) || (bank && accounts.find((c) => c.name.toLowerCase().includes(bank))) || (accounts.length === 1 ? accounts[0] : undefined);
   const type = income ? 'Income' : 'Expense', far = income ? 'from' : 'to';
   const last = p.place && store.all('records').filter((r) => r.note.toLowerCase().includes(p.place.toLowerCase()) && flow(store.byId.get(r.from), store.byId.get(r.to)) === type).sort((a, b) => b.date.localeCompare(a.date))[0];
   const other = last && !store.byId.get(last[far])?.hidden ? last[far] : undefined;

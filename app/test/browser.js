@@ -567,6 +567,7 @@ test('payments from the bank wait in a list and leave it when added', async () =
   await pay('Lidl').locator('.primary').click();
   assert.match(await a.text('.entry .amount'), /4\.20/);
   assert.equal(await a.page.inputValue('[aria-label="Note"]'), 'Lidl');
+  assert.match(await a.text('.entry .side >> nth=0'), /Choose/); await a.page.click('.entry .side >> nth=0'); await a.page.click('.pick button:has-text("Bank card")');
   await a.page.click('.entry .side >> nth=1'); await a.page.click('.pick button:has-text("Food")'); await a.page.click('.entry .actions .primary');
   await a.page.waitForFunction(() => document.querySelectorAll('.payment').length === 3);
   await pay('Lidl').locator('.primary').click(); // the second time the category is known
@@ -585,6 +586,25 @@ test('payments from the bank wait in a list and leave it when added', async () =
   await a.context.close();
 });
 
+test('a payment from the bank takes the account used for that card before', async () => {
+  const d = new Date().toLocaleDateString('sv'), line = (n, card) => `${d} 10:0${n} | My Fibank | My Fibank | Плащане на ПОС - сума: ${n}.00 EUR от карта **${card} - адрес: SHOP-${n} SOFIA BG.`;
+  const a = await open({ query: `#pay=${encodeURIComponent([line(1, '0001'), line(2, '0002'), line(3, '0001'), line(4, '0002')].join(';;;'))}` });
+  await a.page.waitForSelector('.payments');
+  const pay = (n) => a.page.locator('.payment', { hasText: `SHOP-${n}` }).first(), from = () => a.text('.entry .side >> nth=0');
+  const add = async (n, account) => {
+    await pay(n).locator('.primary').click(); const was = await from();
+    if (account) { await a.page.click('.entry .side >> nth=0'); await a.page.locator('.pick button', { hasText: account }).first().click(); }
+    await a.page.click('.entry .side >> nth=1'); await a.page.click('.pick button:has-text("Food")'); await a.page.click('.entry .actions .primary');
+    await pay(n).waitFor({ state: 'detached' }); return was;
+  };
+  const names = await a.page.evaluate(() => [...document.querySelectorAll('.coin')].map((x) => x.getAttribute('aria-label')));
+  assert.match(await add(1, 'Bank card'), /Choose/, names.join());
+  await add(2, 'Cash');
+  assert.match(await add(3), /Bank card/);
+  assert.match(await add(4), /Cash/);
+  await a.context.close();
+});
+
 test('money from the bank that comes in is added as income', async () => {
   const d = new Date().toLocaleDateString('sv');
   const a = await open({ query: `#pay=${encodeURIComponent(`${d} 10:00 | Revolut | Anna | Anna sent you €25;;;${d} 11:00 | Revolut | Ivan | Transfer €30`)}` });
@@ -592,6 +612,7 @@ test('money from the bank that comes in is added as income', async () => {
   const pay = (t) => a.page.locator('.payment', { hasText: t });
   for (const [who, press] of [['Anna', '.primary'], ['Ivan', '.swap']]) {
     await pay(who).locator(press).click(); await a.page.click('.entry .side >> nth=0'); await a.page.click('.pick button:has-text("Salary")');
+    if (who === 'Anna') { await a.page.click('.entry .side >> nth=1'); await a.page.click('.pick button:has-text("Bank card")'); }
     await a.page.click('.entry .actions .primary'); await pay(who).waitFor({ state: 'detached' });
   }
   const got = await a.page.evaluate(() => new Promise((ok) => setTimeout(() => ok(document.querySelector('#app, main, body').innerText), 400)));
