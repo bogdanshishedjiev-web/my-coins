@@ -29,6 +29,8 @@ test('tells money that comes in from money that goes out', () => {
   // Made-up sentences: the banks' own words for this are not known yet.
   const a = readPayment('Revolut | Anna Example | Anna Example sent you €25');
   assert.deepEqual([a.income, a.amount, a.place, a.other], [true, 2500, 'Anna Example', false]);
+  const r = readPayment('Revolut | Anna Maria Example | Sent you €1. Tap to say thank you 💰'); // Revolut's own words, with a made-up name
+  assert.deepEqual([r.income, r.amount, r.currency, r.place, r.other], [true, 100, 'EUR', 'Anna Maria Example', false]);
   const b = readPayment('Revolut | Money received | You received €40.50 from Ivan Example');
   assert.deepEqual([b.income, b.amount, b.place], [true, 4050, 'Ivan Example']);
   const c = readPayment('My Fibank | My Fibank | Получен превод - сума: 300.00 EUR от ПРИМЕР ООД. Сметка BG00FINV00000000000000. Разполагаема сума 999.00 EUR.');
